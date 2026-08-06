@@ -1,0 +1,28 @@
+{
+  "name": "my_mcp_client",
+  "version": "0.1.0",
+  "description": "A small shell-first MCP client for deterministic tool discovery and invocation.",
+  "type": "module",
+  "bin": {
+    "mmc": "./dist/src/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "check": "npm run typecheck && npm test",
+    "dev": "tsx src/index.ts",
+    "test": "npm run build && node --test dist/test/**/*.test.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.0.0",
+    "commander": "15.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.1.2",
+    "tsx": "4.23.9",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

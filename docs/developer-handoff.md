@@ -1,0 +1,38 @@
+# Developer Handoff
+
+## Current State
+
+- `mmc` is implemented as a small Commander-based CLI.
+- MCP servers are launched over stdio through `@modelcontextprotocol/client`.
+- Config loading, validation, timeout handling, and cleanup are all wired.
+- Tool calls are blocked by default when the tool name looks destructive.
+
+## Key Files
+
+- `src/index.ts`: executable entrypoint.
+- `src/cli.ts`: command parsing and JSON output.
+- `src/config.ts`: config discovery and validation.
+- `src/mcp-client.ts`: stdio transport, ping/list/call lifecycle, timeout wrapper.
+- `src/safety.ts`: write-like tool guard.
+
+## Operational Notes
+
+- Config lookup order is `--config`, `./server_config.json`, then `~/.config/my_mcp_client/server_config.json`.
+- `servers` returns `{ name, transport: "stdio" }` for each configured server.
+- `ping`, `tools`, `tool`, and `call` all open a fresh MCP client connection and close it after use.
+- `--timeout-ms` wraps connect, request, and cleanup with best-effort shutdown.
+- `--allow-write` only bypasses the tool-name safety gate; it does not change config validation.
+
+## Extension Points
+
+- Add new CLI commands in `src/cli.ts`.
+- Add config fields in `src/config.ts` and document them in `README.md`.
+- Adjust safety heuristics in `src/safety.ts` if the tool naming pattern changes.
+- Extend transport handling in `src/mcp-client.ts` if non-stdio MCP transports are added later.
+
+## Known Limitations
+
+- Stdio transport only.
+- JSON config only.
+- Safety is based on tool name heuristics, not tool schema introspection.
+- Timeout and cleanup are operation-level, not per-RPC-stage.

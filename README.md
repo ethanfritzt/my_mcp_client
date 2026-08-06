@@ -1,0 +1,160 @@
+# my_mcp_client
+
+`my_mcp_client` is a small shell-first MCP client for deterministic server discovery and tool invocation.
+
+The CLI command is `mmc`.
+
+```text
+Pi -> mmc -> MCP servers
+```
+
+## What It Does
+
+- List configured MCP servers.
+- Ping a server.
+- List and inspect MCP tools.
+- Call MCP tools with explicit JSON arguments.
+- Print JSON output suitable for scripts and `jq`.
+
+## Requirements
+
+- Node.js 20 or newer.
+- A valid MCP server config file.
+
+## Setup
+
+```bash
+npm install
+```
+
+Use the example config as a starting point:
+
+```bash
+cp examples/server_config.example.json server_config.json
+```
+
+Update any local paths in the config, then run:
+
+```bash
+npm run dev -- servers --config server_config.json
+```
+
+Build and test:
+
+```bash
+npm run build
+npm test
+```
+
+Install the CLI locally if you want `mmc` on your PATH:
+
+```bash
+npm link
+```
+
+## Configuration
+
+`mmc` uses the standard MCP server config shape:
+
+```json
+{
+  "mcpServers": {
+    "linear": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://mcp.linear.app/mcp"],
+      "env": {
+        "EXAMPLE": "value"
+      }
+    }
+  }
+}
+```
+
+Lookup order:
+
+```text
+--config <path>
+./server_config.json
+~/.config/my_mcp_client/server_config.json
+```
+
+Validation rules:
+
+- `mcpServers` must be an object.
+- Each server must have a non-empty `command`.
+- `args`, if present, must be an array of strings.
+- `env`, if present, must be an object with string values.
+
+`env` is passed through to the spawned MCP server process. `mmc` itself does not use environment variables for configuration.
+
+## Command Reference
+
+```bash
+mmc servers
+mmc ping <server>
+mmc tools <server>
+mmc tool <server> <tool>
+mmc call <server> <tool> '<json>'
+```
+
+Global flags:
+
+```bash
+--config <path>
+--timeout-ms <ms>
+--allow-write
+```
+
+Examples:
+
+```bash
+mmc servers
+mmc ping linear
+mmc tools linear
+mmc tool linear list_issues
+mmc call linear list_issues '{"assignee":"me"}'
+```
+
+Output shape:
+
+- `servers` prints `[{ name, transport: "stdio" }]`.
+- `ping` prints `{ ok: true, server }`.
+- `tools` prints the tool list returned by the server.
+- `tool` prints the matching tool schema.
+- `call` prints the raw MCP tool result.
+
+## Safety
+
+Tool names that look destructive are blocked by default.
+
+Likely destructive names currently include:
+
+```text
+delete, remove, create, update, write, edit, archive, merge, send, post, comment, assign, close, cancel
+```
+
+Use `--allow-write` when you intentionally want to allow a write-like action:
+
+```bash
+mmc --allow-write call linear delete_issue '{"id":"LIN-123"}'
+```
+
+## Timeouts
+
+`--timeout-ms` controls the full MCP operation timeout. The default is `30000`.
+
+The value must be a positive integer.
+
+## Architecture
+
+```text
+src/index.ts      executable entrypoint
+src/cli.ts        command parsing, JSON input parsing, JSON output
+src/config.ts     config discovery and validation
+src/safety.ts     write-like tool call guard
+src/mcp-client.ts MCP server lookup, stdio transport, timeout, cleanup
+```
+
+## Developer Handoff
+
+See `docs/developer-handoff.md` for the current implementation notes, extension points, and known limitations.

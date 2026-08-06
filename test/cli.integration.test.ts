@@ -1,0 +1,184 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+import test, { after } from 'node:test';
+import { runCli } from '../src/cli.js';
+
+type CliResult = {
+  stdout: string;
+  stderr: string;
+  exitCode: string | number | undefined;
+};
+
+test('CLI servers prints configured MCP servers', async () => {
+  const configPath = await writeFakeConfig();
+  const result = await runCliCaptured(['servers', '--config', configPath]);
+
+  assert.equal(result.exitCode, undefined);
+  assert.deepEqual(JSON.parse(result.stdout), [{ name: 'fake', transport: 'stdio' }]);
+  assert.equal(result.stderr, '');
+});
+
+test('CLI ping succeeds against a stdio MCP server', async () => {
+  const configPath = await writeFakeConfig();
+  const result = await runCliCaptured(['ping', 'fake', '--config', configPath]);
+
+  assert.equal(result.exitCode, undefined);
+  assert.deepEqual(JSON.parse(result.stdout), { ok: true, server: 'fake' });
+});
+
+test('CLI tools lists tools from a stdio MCP server', async () => {
+  const configPath = await writeFakeConfig();
+  const result = await runCliCaptured(['tools', 'fake', '--config', configPath]);
+  const tools = JSON.parse(result.stdout) as Array<{ name: string }>;
+
+  assert.equal(result.exitCode, undefined);
+  assert.deepEqual(
+    tools.map((tool) => tool.name),
+    ['echo', 'add', 'fail_tool', 'delete_issue']
+  );
+});
+
+test('CLI tool prints one matching tool', async () => {
+  const configPath = await writeFakeConfig();
+  const result = await runCliCaptured(['tool', 'fake', 'echo', '--config', configPath]);
+
+  assert.equal(result.exitCode, undefined);
+  assert.equal(JSON.parse(result.stdout).name, 'echo');
+});
+
+test('CLI tool fails clearly when a tool is missing', async () => {
+  const configPath = await writeFakeConfig();
+  const result = await runCliCaptured(['tool', 'fake', 'missing_tool', '--config', configPath]);
+
+  assert.equal(result.exitCode, 1);
+  assert.match(result.stderr, /Tool not found: missing_tool/);
+  assert.equal(result.stdout, '');
+});
+
+test('CLI call invokes a stdio MCP tool', async () => {
+  const configPath = await writeFakeConfig();
+  const result = await runCliCaptured(['call', 'fake', 'echo', '{"message":"hello"}', '--config', configPath]);
+
+  assert.equal(result.exitCode, undefined);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    content: [{ type: 'text', text: 'hello' }],
+    structuredContent: { echoed: 'hello' }
+  });
+});
+
+test('CLI invalid config path exits with failure', async () => {
+  const result = await runCliCaptured(['servers', '--config', '/tmp/mmc-missing-config.json']);
+
+  assert.equal(result.exitCode, 1);
+  assert.match(result.stderr, /ENOENT/);
+  assert.equal(result.stdout, '');
+});
+
+test('CLI invalid JSON arguments fail before calling MCP', async () => {
+  const configPath = await writeFakeConfig();
+  const result = await runCliCaptured(['call', 'fake', 'echo', '{', '--config', configPath]);
+
+  assert.equal(result.exitCode, 1);
+  assert.match(result.stderr, /Tool arguments must be valid JSON/);
+  assert.equal(result.stdout, '');
+});
+
+test('CLI call blocks write-like tool names without allow-write', async () => {
+  const configPath = await writeFakeConfig();
+  const result = await runCliCaptured(['call', 'fake', 'delete_issue', '{}', '--config', configPath]);
+
+  assert.equal(result.exitCode, 1);
+  assert.match(result.stderr, /Refusing likely destructive tool "delete_issue"/);
+  assert.equal(result.stdout, '');
+});
+
+test('CLI call allows write-like tool names with allow-write', async () => {
+  const configPath = await writeFakeConfig();
+  const result = await runCliCaptured(['--allow-write', 'call', 'fake', 'delete_issue', '{}', '--config', configPath]);
+
+  assert.equal(result.exitCode, undefined);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    content: [{ type: 'text', text: 'deleted' }],
+    structuredContent: { deleted: true }
+  });
+});
+
+test('CLI exits clearly when an MCP operation times out', async () => {
+  const configPath = await writeFakeConfig({ MMC_FAKE_SERVER_HANG_METHOD: 'tools/list' });
+  const result = await runCliCaptured(['--timeout-ms', '50', 'tools', 'fake', '--config', configPath]);
+
+  assert.equal(result.exitCode, 1);
+  assert.match(result.stderr, /MCP operation timed out after 50ms for server "fake"\./);
+  assert.equal(result.stdout, '');
+});
+
+test('CLI invalid timeout value fails before connecting to MCP', async () => {
+  const configPath = await writeFakeConfig();
+  const result = await runCliCaptured(['--timeout-ms', '0', 'tools', 'fake', '--config', configPath]);
+
+  assert.equal(result.exitCode, 1);
+  assert.match(result.stderr, /--timeout-ms must be a positive integer/);
+  assert.equal(result.stdout, '');
+});
+
+async function runCliCaptured(args: string[]): Promise<CliResult> {
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const originalLog = console.log;
+  const originalError = console.error;
+  const originalExitCode = process.exitCode;
+
+  process.exitCode = undefined;
+  console.log = (value?: unknown) => {
+    stdout.push(String(value));
+  };
+  console.error = (value?: unknown) => {
+    stderr.push(String(value));
+  };
+
+  try {
+    await runCli(['node', 'mmc', ...args]);
+
+    return {
+      stdout: stdout.join('\n'),
+      stderr: stderr.join('\n'),
+      exitCode: process.exitCode
+    };
+  } finally {
+    console.log = originalLog;
+    console.error = originalError;
+    process.exitCode = originalExitCode;
+  }
+}
+
+async function writeFakeConfig(env?: Record<string, string>): Promise<string> {
+  const directory = await mkdtemp(join(tmpdir(), 'mmc-cli-test-'));
+  const path = join(directory, 'server_config.json');
+
+  await writeFile(
+    path,
+    JSON.stringify({
+      mcpServers: {
+        fake: {
+          command: process.execPath,
+          args: [fakeServerPath()],
+          env
+        }
+      }
+    }),
+    'utf8'
+  );
+
+  after(async () => {
+    await rm(directory, { force: true, recursive: true });
+  });
+
+  return path;
+}
+
+function fakeServerPath(): string {
+  return join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-mcp-server.js');
+}
