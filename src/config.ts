@@ -2,15 +2,36 @@ import { access, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-export type ServerConfig = {
+export type StdioServerConfig = {
+  transport?: 'stdio';
   command: string;
   args?: string[];
   env?: Record<string, string>;
 };
 
+export type HttpServerConfig = {
+  transport: 'http';
+  url: string;
+  headers?: Record<string, string>;
+};
+
+export type SseServerConfig = {
+  transport: 'sse';
+  url: string;
+  headers?: Record<string, string>;
+};
+
+export type ServerConfig = StdioServerConfig | HttpServerConfig | SseServerConfig;
+
+export type ServerTransport = NonNullable<ServerConfig['transport']>;
+
 export type MmcConfig = {
   mcpServers: Record<string, ServerConfig>;
 };
+
+export function getServerTransport(server: ServerConfig): ServerTransport {
+  return server.transport ?? 'stdio';
+}
 
 export async function loadConfig(explicitPath?: string): Promise<MmcConfig> {
   const path = explicitPath ? resolve(explicitPath) : await findConfig();
@@ -75,17 +96,41 @@ function assertServerConfig(value: unknown, path: string, name: string): asserts
     throw new Error(`${prefix} must be an object.`);
   }
 
-  const server = value as Partial<ServerConfig>;
-  if (typeof server.command !== 'string' || server.command.trim().length === 0) {
-    throw new Error(`${prefix} must include a non-empty string "command".`);
+  const server = value as Record<string, unknown>;
+  const transport = server.transport ?? 'stdio';
+
+  if (transport !== 'stdio' && transport !== 'http' && transport !== 'sse') {
+    throw new Error(`${prefix} "transport" must be one of "stdio", "http", or "sse".`);
   }
 
-  if (server.args !== undefined && !isStringArray(server.args)) {
-    throw new Error(`${prefix} "args" must be an array of strings.`);
+  if (transport === 'stdio') {
+    if (typeof server.command !== 'string' || server.command.trim().length === 0) {
+      throw new Error(`${prefix} must include a non-empty string "command".`);
+    }
+
+    if (server.args !== undefined && !isStringArray(server.args)) {
+      throw new Error(`${prefix} "args" must be an array of strings.`);
+    }
+
+    if (server.env !== undefined && !isStringRecord(server.env)) {
+      throw new Error(`${prefix} "env" must be an object with string values.`);
+    }
+
+    return;
   }
 
-  if (server.env !== undefined && !isStringRecord(server.env)) {
-    throw new Error(`${prefix} "env" must be an object with string values.`);
+  if (typeof server.url !== 'string' || server.url.trim().length === 0) {
+    throw new Error(`${prefix} must include a non-empty string "url".`);
+  }
+
+  try {
+    new URL(server.url);
+  } catch {
+    throw new Error(`${prefix} "url" must be a valid URL.`);
+  }
+
+  if (server.headers !== undefined && !isStringRecord(server.headers)) {
+    throw new Error(`${prefix} "headers" must be an object with string values.`);
   }
 }
 

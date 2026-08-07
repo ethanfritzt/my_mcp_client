@@ -1,6 +1,7 @@
-import { Client } from '@modelcontextprotocol/client';
+import { Client, SSEClientTransport, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-import type { MmcConfig, ServerConfig } from './config.js';
+import type { Transport } from '@modelcontextprotocol/client';
+import type { HttpServerConfig, MmcConfig, ServerConfig, SseServerConfig } from './config.js';
 
 export type MmcTool = {
   name: string;
@@ -48,12 +49,7 @@ async function withMcpClient<T>(
   const server = getServer(config, serverName);
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const client = new Client({ name: 'my_mcp_client', version: '0.1.0' });
-  const transport = new StdioClientTransport({
-    command: server.command,
-    args: server.args,
-    env: server.env,
-    stderr: 'inherit'
-  });
+  const transport = createTransport(server);
 
   try {
     return await withTimeout(
@@ -106,6 +102,26 @@ async function closeClient(client: Client): Promise<void> {
   } catch {
     // Cleanup is best-effort and should not mask the operation failure.
   }
+}
+
+function createTransport(server: ServerConfig): Transport {
+  if (server.transport === undefined || server.transport === 'stdio') {
+    return new StdioClientTransport({
+      command: server.command,
+      args: server.args,
+      env: server.env,
+      stderr: 'inherit'
+    });
+  }
+
+  const remoteServer = server as HttpServerConfig | SseServerConfig;
+  const requestInit = remoteServer.headers ? { headers: remoteServer.headers } : undefined;
+
+  if (remoteServer.transport === 'http') {
+    return new StreamableHTTPClientTransport(new URL(remoteServer.url), { requestInit });
+  }
+
+  return new SSEClientTransport(new URL(remoteServer.url), { requestInit });
 }
 
 function getServer(config: MmcConfig, serverName: string): ServerConfig {

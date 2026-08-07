@@ -54,17 +54,48 @@ npm link
 
 ## Configuration
 
-`mmc` uses the standard MCP server config shape:
+`mmc` supports local stdio MCP servers and remote Streamable HTTP/SSE MCP servers.
+
+Stdio server config:
+
+```json
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"],
+      "env": {
+        "EXAMPLE": "value"
+      }
+    }
+  }
+}
+```
+
+Streamable HTTP server config:
 
 ```json
 {
   "mcpServers": {
     "linear": {
-      "command": "npx",
-      "args": ["-y", "mcp-remote", "https://mcp.linear.app/mcp"],
-      "env": {
-        "EXAMPLE": "value"
+      "transport": "http",
+      "url": "https://mcp.linear.app/mcp",
+      "headers": {
+        "Authorization": "Bearer token"
       }
+    }
+  }
+}
+```
+
+Legacy SSE server config:
+
+```json
+{
+  "mcpServers": {
+    "legacy": {
+      "transport": "sse",
+      "url": "https://example.com/sse"
     }
   }
 }
@@ -81,11 +112,13 @@ Lookup order:
 Validation rules:
 
 - `mcpServers` must be an object.
-- Each server must have a non-empty `command`.
-- `args`, if present, must be an array of strings.
-- `env`, if present, must be an object with string values.
+- Each stdio server must have a non-empty `command`.
+- Stdio `args`, if present, must be an array of strings.
+- Stdio `env`, if present, must be an object with string values.
+- Remote servers must set `transport` to `http` or `sse` and include a valid `url`.
+- Remote `headers`, if present, must be an object with string values.
 
-`env` is passed through to the spawned MCP server process. `mmc` itself does not use environment variables for configuration.
+`env` is passed through to spawned stdio MCP server processes. `headers` is passed to remote MCP server requests. `mmc` itself does not use environment variables for configuration.
 
 ## Command Reference
 
@@ -117,7 +150,7 @@ mmc call linear list_issues '{"assignee":"me"}'
 
 Output shape:
 
-- `servers` prints `[{ name, transport: "stdio" }]`.
+- `servers` prints `[{ name, transport }]`, where transport is `stdio`, `http`, or `sse`.
 - `ping` prints `{ ok: true, server }`.
 - `tools` prints the tool list returned by the server.
 - `tool` prints the matching tool schema.
@@ -152,7 +185,7 @@ src/index.ts      executable entrypoint
 src/cli.ts        command parsing, JSON input parsing, JSON output
 src/config.ts     config discovery and validation
 src/safety.ts     write-like tool call guard
-src/mcp-client.ts MCP server lookup, stdio transport, timeout, cleanup
+src/mcp-client.ts MCP server lookup, stdio/HTTP/SSE transports, timeout, cleanup
 ```
 
 ## Developer Handoff

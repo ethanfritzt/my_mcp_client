@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "linear": {
-      "command": "npx",
-      "args": ["-y", "mcp-remote", "https://mcp.linear.app/mcp"]
+      "transport": "http",
+      "url": "https://mcp.linear.app/mcp"
     },
     "filesystem": {
       "command": "npx",

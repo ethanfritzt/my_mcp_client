@@ -1,5 +1,5 @@
 import { Command } from 'commander';
-import { loadConfig } from './config.js';
+import { getServerTransport, loadConfig } from './config.js';
 import { callTool, DEFAULT_TIMEOUT_MS, listTools, pingServer } from './mcp-client.js';
 import { assertSafeToolCall } from './safety.js';
 
@@ -25,7 +25,10 @@ export async function runCli(argv: string[]): Promise<void> {
     .action(async () => {
       const options = program.opts<GlobalOptions>();
       const config = await loadConfig(options.config);
-      const servers = Object.keys(config.mcpServers).map((name) => ({ name, transport: 'stdio' }));
+      const servers = Object.entries(config.mcpServers).map(([name, server]) => ({
+        name,
+        transport: getServerTransport(server)
+      }));
       printJson(servers);
     });
 

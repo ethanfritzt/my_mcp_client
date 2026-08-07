@@ -17,7 +17,10 @@ test('CLI servers prints configured MCP servers', async () => {
   const result = await runCliCaptured(['servers', '--config', configPath]);
 
   assert.equal(result.exitCode, undefined);
-  assert.deepEqual(JSON.parse(result.stdout), [{ name: 'fake', transport: 'stdio' }]);
+  assert.deepEqual(JSON.parse(result.stdout), [
+    { name: 'fake', transport: 'stdio' },
+    { name: 'remote', transport: 'http' }
+  ]);
   assert.equal(result.stderr, '');
 });
 
@@ -166,6 +169,10 @@ async function writeFakeConfig(env?: Record<string, string>): Promise<string> {
           command: process.execPath,
           args: [fakeServerPath()],
           env
+        },
+        remote: {
+          transport: 'http',
+          url: 'https://example.com/mcp'
         }
       }
     }),
