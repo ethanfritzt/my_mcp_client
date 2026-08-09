@@ -1,6 +1,7 @@
+import { Readable } from 'node:stream';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseTimeoutMs, parseToolArgs } from '../src/cli.js';
+import { parseTimeoutMs, parseToolArgs, readToolArgs } from '../src/cli.js';
 
 test('parseToolArgs accepts JSON objects', () => {
   assert.deepEqual(parseToolArgs('{"assignee":"me"}'), { assignee: 'me' });
@@ -16,6 +17,33 @@ test('parseToolArgs rejects arrays', () => {
 
 test('parseToolArgs rejects primitives', () => {
   assert.throws(() => parseToolArgs('true'), /Tool arguments must be a JSON object/);
+});
+
+test('readToolArgs reads JSON from a file', async () => {
+  const args = await readToolArgs(undefined, { argsFile: 'test/fixtures/tool-args.json' });
+
+  assert.deepEqual(args, { message: 'from file' });
+});
+
+test('readToolArgs reads JSON from stdin', async () => {
+  const input = Readable.from(['{"message":"from stdin"}']);
+  const args = await readToolArgs(undefined, { argsStdin: true }, input);
+
+  assert.deepEqual(args, { message: 'from stdin' });
+});
+
+test('readToolArgs rejects multiple argument sources', async () => {
+  await assert.rejects(
+    readToolArgs('{}', { argsStdin: true }),
+    /Provide exactly one tool argument source/
+  );
+});
+
+test('readToolArgs rejects missing argument sources', async () => {
+  await assert.rejects(
+    readToolArgs(undefined),
+    /Provide exactly one tool argument source/
+  );
 });
 
 test('parseTimeoutMs accepts positive integers', () => {

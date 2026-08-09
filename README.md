@@ -128,6 +128,8 @@ mmc ping <server>
 mmc tools <server>
 mmc tool <server> <tool>
 mmc call <server> <tool> '<json>'
+mmc call <server> <tool> --args-file <path>
+mmc call <server> <tool> --args-stdin
 ```
 
 Global flags:
@@ -136,6 +138,12 @@ Global flags:
 --config <path>
 --timeout-ms <ms>
 --allow-write
+
+`call` argument options:
+
+```text
+--args-file <path>
+--args-stdin
 ```
 
 Examples:
@@ -146,6 +154,8 @@ mmc ping linear
 mmc tools linear
 mmc tool linear list_issues
 mmc call linear list_issues '{"assignee":"me"}'
+mmc call linear list_issues --args-file args.json
+cat args.json | mmc call linear list_issues --args-stdin
 ```
 
 Output shape:
@@ -175,6 +185,8 @@ mmc --allow-write call linear delete_issue '{"id":"LIN-123"}'
 ## Timeouts
 
 `--timeout-ms` controls the full MCP operation timeout. The default is `30000`.
+
+Tool arguments can be supplied as inline JSON, from a file, or from stdin. Exactly one source is required. File and stdin input must contain a JSON object, just like inline input.
 
 The value must be a positive integer.
 
