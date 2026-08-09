@@ -53,18 +53,18 @@ async function withMcpClient<T>(
 
   try {
     return await withTimeout(
-      async () => {
-        await client.connect(transport);
+      async (signal) => {
+        await client.connect(transport, { signal });
 
         return callback({
           ping: async () => {
-            await client.ping();
+            await client.ping({ signal });
           },
           listTools: async () => {
-            const result = await client.listTools();
+            const result = await client.listTools(undefined, { signal });
             return result.tools;
           },
-          callTool: async (toolName, args) => client.callTool({ name: toolName, arguments: args })
+          callTool: async (toolName, args) => client.callTool({ name: toolName, arguments: args }, { signal })
         });
       },
       timeoutMs,
@@ -75,20 +75,26 @@ async function withMcpClient<T>(
   }
 }
 
-async function withTimeout<T>(operation: () => Promise<T>, timeoutMs: number, message: string): Promise<T> {
+async function withTimeout<T>(operation: (signal: AbortSignal) => Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  const controller = new AbortController();
   let timeout: NodeJS.Timeout | undefined;
 
   try {
     return await Promise.race([
-      operation(),
+      operation(controller.signal),
       new Promise<never>((_, reject) => {
-        timeout = setTimeout(() => reject(new Error(message)), timeoutMs);
+        timeout = setTimeout(() => {
+          controller.abort();
+          reject(new Error(message));
+        }, timeoutMs);
       })
     ]);
   } finally {
     if (timeout) {
       clearTimeout(timeout);
     }
+
+    controller.abort();
   }
 }
 
