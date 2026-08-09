@@ -117,6 +117,8 @@ Validation rules:
 - Stdio `env`, if present, must be an object with string values.
 - Remote servers must set `transport` to `http` or `sse` and include a valid `url`.
 - Remote `headers`, if present, must be an object with string values.
+- `safety.mode`, if present, must be `heuristic` or `allowlist`.
+- `safety.allow`, if present, must be an array of exact `server:tool` names.
 
 `env` is passed through to spawned stdio MCP server processes. `headers` is passed to remote MCP server requests. `mmc` itself does not use environment variables for configuration.
 
@@ -168,15 +170,33 @@ Output shape:
 
 ## Safety
 
-Tool names that look destructive are blocked by default.
+`mmc` applies a best-effort safety gate before tool calls. It is **not a security boundary**: tool names and MCP metadata are untrusted, and a server can perform writes through a tool with a harmless name. Keep credentials and server access restricted accordingly.
 
-Likely destructive names currently include:
+By default, the `heuristic` policy tokenizes tool names (including camelCase) and blocks names containing write-like words such as `delete`, `destroy`, `remove`, `create`, `update`, `write`, `publish`, or `shutdown`. This may produce false positives; configure exact exceptions when appropriate:
 
-```text
-delete, remove, create, update, write, edit, archive, merge, send, post, comment, assign, close, cancel
+```json
+{
+  "mcpServers": {
+    "linear": { "transport": "http", "url": "https://mcp.linear.app/mcp" }
+  },
+  "safety": {
+    "allow": ["linear:create_issue"]
+  }
+}
 ```
 
-Use `--allow-write` when you intentionally want to allow a write-like action:
+For a strict policy, require every call to be explicitly listed:
+
+```json
+{
+  "safety": {
+    "mode": "allowlist",
+    "allow": ["linear:list_issues", "linear:get_issue"]
+  }
+}
+```
+
+Entries are exact `server:tool` matches. An explicit `--allow-write` remains available as a per-invocation override:
 
 ```bash
 mmc --allow-write call linear delete_issue '{"id":"LIN-123"}'

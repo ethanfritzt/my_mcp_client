@@ -67,6 +67,19 @@ test('callTool times out when a stdio MCP server does not respond to tools\/call
   );
 });
 
+test('MCP client cancels and closes the stdio server after timeout', async () => {
+  const logPath = await writeTempLogPath();
+
+  await assert.rejects(
+    pingServer(createFakeConfig({ MMC_FAKE_SERVER_HANG_METHOD: 'ping', MMC_FAKE_SERVER_LOG: logPath }), 'fake', {
+      timeoutMs: 50
+    }),
+    /MCP operation timed out after 50ms for server "fake"\./
+  );
+
+  assert.match(await readFile(logPath, 'utf8'), /closed/);
+});
+
 test('MCP client closes the stdio server after success', async () => {
   const logPath = await writeTempLogPath();
 
