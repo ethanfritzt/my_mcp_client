@@ -25,8 +25,14 @@ export type ServerConfig = StdioServerConfig | HttpServerConfig | SseServerConfi
 
 export type ServerTransport = NonNullable<ServerConfig['transport']>;
 
+export type ToolCallSafetyConfig = {
+  mode?: 'heuristic' | 'allowlist';
+  allow?: string[];
+};
+
 export type MmcConfig = {
   mcpServers: Record<string, ServerConfig>;
+  safety?: ToolCallSafetyConfig;
 };
 
 export function getServerTransport(server: ServerConfig): ServerTransport {
@@ -84,8 +90,27 @@ function assertConfig(value: unknown, path: string): asserts value is MmcConfig 
     throw new Error(`Invalid MCP config: ${path}. Expected "mcpServers" to be an object.`);
   }
 
+  if (candidate.safety !== undefined) {
+    assertSafetyConfig(candidate.safety, path);
+  }
+
   for (const [name, server] of Object.entries(candidate.mcpServers)) {
     assertServerConfig(server, path, name);
+  }
+}
+
+function assertSafetyConfig(value: unknown, path: string): asserts value is ToolCallSafetyConfig {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`Invalid MCP config: ${path}. "safety" must be an object.`);
+  }
+
+  const safety = value as Record<string, unknown>;
+  if (safety.mode !== undefined && safety.mode !== 'heuristic' && safety.mode !== 'allowlist') {
+    throw new Error(`Invalid MCP config: ${path}. "safety.mode" must be "heuristic" or "allowlist".`);
+  }
+
+  if (safety.allow !== undefined && !isStringArray(safety.allow)) {
+    throw new Error(`Invalid MCP config: ${path}. "safety.allow" must be an array of strings.`);
   }
 }
 

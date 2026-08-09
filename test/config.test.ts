@@ -180,6 +180,25 @@ test('loadConfig rejects non-string env values', async () => {
   await assert.rejects(loadConfig(path), /Server "broken" "env" must be an object with string values/);
 });
 
+test('loadConfig accepts safety policy configuration', async () => {
+  const path = await writeTempConfig({
+    mcpServers: { local: { command: 'node' } },
+    safety: { mode: 'allowlist', allow: ['local:list_files'] }
+  });
+
+  const config = await loadConfig(path);
+  assert.deepEqual(config.safety, { mode: 'allowlist', allow: ['local:list_files'] });
+});
+
+test('loadConfig rejects invalid safety policy configuration', async () => {
+  const path = await writeTempConfig({
+    mcpServers: { local: { command: 'node' } },
+    safety: { mode: 'unsafe', allow: ['local:list_files'] }
+  });
+
+  await assert.rejects(loadConfig(path), /safety.mode.*heuristic.*allowlist/);
+});
+
 test('loadConfig rejects non-object server entries', async () => {
   const path = await writeTempConfig({
     mcpServers: {
