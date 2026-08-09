@@ -13,7 +13,7 @@
     "examples"
   ],
   "scripts": {
-    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "build": "npm run clean && tsc -p tsconfig.build.json && node scripts/make-executable.mjs",
     "build:test": "npm run clean && tsc",
     "check": "npm run typecheck && npm test",
     "clean": "node scripts/clean-dist.mjs",
