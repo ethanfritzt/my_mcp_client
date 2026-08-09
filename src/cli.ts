@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { Command } from 'commander';
 import { getServerTransport, loadConfig } from './config.js';
 import { callTool, DEFAULT_TIMEOUT_MS, listTools, pingServer } from './mcp-client.js';
@@ -7,6 +8,11 @@ type GlobalOptions = {
   config?: string;
   allowWrite?: boolean;
   timeoutMs?: string;
+};
+
+type ToolArgsOptions = {
+  argsFile?: string;
+  argsStdin?: boolean;
 };
 
 export async function runCli(argv: string[]): Promise<void> {
@@ -74,13 +80,23 @@ export async function runCli(argv: string[]): Promise<void> {
 
   program
     .command('call')
-    .description('Call an MCP tool with explicit JSON arguments')
+    .description('Call an MCP tool with JSON arguments')
     .argument('<server>', 'Configured server name')
     .argument('<tool>', 'Tool name')
-    .argument('<json>', 'Tool arguments as a JSON object')
-    .action(async (server: string, tool: string, json: string) => {
+    .argument('[json]', 'Tool arguments as a JSON object')
+    .option('--args-file <path>', 'Read tool arguments from a JSON file')
+    .option('--args-stdin', 'Read tool arguments as JSON from stdin')
+    .action(async (
+      server: string,
+      tool: string,
+      json: string | undefined,
+      argsOptions: ToolArgsOptions,
+      _command: Command
+    ) => {
       const options = program.opts<GlobalOptions>();
-      const args = parseToolArgs(json);
+      assertSafeToolCall(tool, Boolean(options.allowWrite));
+
+      const args = await readToolArgs(json, argsOptions);
       const config = await loadConfig(options.config);
       assertSafeToolCall(tool, Boolean(options.allowWrite), server, config.safety);
       const result = await callTool(config, server, tool, args, { timeoutMs: parseTimeoutMs(options.timeoutMs) });
@@ -94,6 +110,26 @@ export async function runCli(argv: string[]): Promise<void> {
     console.error(message);
     process.exitCode = 1;
   }
+}
+
+export async function readToolArgs(
+  json: string | undefined,
+  options: ToolArgsOptions = {},
+  input: AsyncIterable<Uint8Array | string> = process.stdin
+): Promise<Record<string, unknown>> {
+  const sources = Number(json !== undefined) + Number(options.argsFile !== undefined) + Number(Boolean(options.argsStdin));
+
+  if (sources !== 1) {
+    throw new Error('Provide exactly one tool argument source: inline JSON, --args-file, or --args-stdin.');
+  }
+
+  const value = options.argsFile !== undefined
+    ? await readFile(options.argsFile, 'utf8')
+    : options.argsStdin
+      ? await readStdin(input)
+      : json as string;
+
+  return parseToolArgs(value);
 }
 
 export function parseToolArgs(value: string): Record<string, unknown> {
@@ -124,6 +160,16 @@ export function parseTimeoutMs(value = String(DEFAULT_TIMEOUT_MS)): number {
   }
 
   return timeoutMs;
+}
+
+async function readStdin(input: AsyncIterable<Uint8Array | string>): Promise<string> {
+  const chunks: string[] = [];
+
+  for await (const chunk of input) {
+    chunks.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+  }
+
+  return chunks.join('');
 }
 
 function printJson(value: unknown): void {
