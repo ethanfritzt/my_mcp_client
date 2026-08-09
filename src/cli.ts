@@ -80,10 +80,9 @@ export async function runCli(argv: string[]): Promise<void> {
     .argument('<json>', 'Tool arguments as a JSON object')
     .action(async (server: string, tool: string, json: string) => {
       const options = program.opts<GlobalOptions>();
-      assertSafeToolCall(tool, Boolean(options.allowWrite));
-
       const args = parseToolArgs(json);
       const config = await loadConfig(options.config);
+      assertSafeToolCall(tool, Boolean(options.allowWrite), server, config.safety);
       const result = await callTool(config, server, tool, args, { timeoutMs: parseTimeoutMs(options.timeoutMs) });
       printJson(result);
     });
