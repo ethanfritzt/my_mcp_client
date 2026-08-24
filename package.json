@@ -14,7 +14,7 @@
   ],
   "scripts": {
     "build": "npm run clean && tsc -p tsconfig.build.json && node scripts/make-executable.mjs",
-    "build:test": "npm run clean && tsc",
+    "build:test": "npm run clean && tsc && node scripts/make-executable.mjs",
     "check": "npm run typecheck && npm test",
     "clean": "node scripts/clean-dist.mjs",
     "dev": "tsx src/index.ts",
