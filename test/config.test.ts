@@ -22,9 +22,25 @@ test('loadConfig accepts a valid MCP config', async () => {
   assert.equal(getServerTransport(filesystem), 'stdio');
   assert.equal(filesystem.command, 'npx');
   assert.deepEqual(filesystem.args, ['-y', '@modelcontextprotocol/server-filesystem', '/tmp']);
+  assert.equal(filesystem.cwd, undefined);
 });
 
-test('loadConfig accepts omitted args and env', async () => {
+test('loadConfig accepts a stdio working directory', async () => {
+  const path = await writeTempConfig({
+    mcpServers: {
+      local: {
+        command: 'node',
+        cwd: '/tmp'
+      }
+    }
+  });
+
+  const config = await loadConfig(path);
+
+  assert.equal((config.mcpServers.local as StdioServerConfig).cwd, '/tmp');
+});
+
+test('loadConfig accepts omitted args, cwd, and env', async () => {
   const path = await writeTempConfig({
     mcpServers: {
       minimal: {
@@ -127,6 +143,21 @@ test('loadConfig rejects invalid HTTP URLs', async () => {
   await assert.rejects(loadConfig(path), /Server "broken" "url" must be a valid URL/);
 });
 
+test('loadConfig rejects non-HTTP remote URLs', async () => {
+  for (const transport of ['http', 'sse'] as const) {
+    const path = await writeTempConfig({
+      mcpServers: {
+        broken: {
+          transport,
+          url: 'file:///tmp/server'
+        }
+      }
+    });
+
+    await assert.rejects(loadConfig(path), /Server "broken" "url" must use the http: or https: protocol/);
+  }
+});
+
 test('loadConfig rejects non-string headers', async () => {
   const path = await writeTempConfig({
     mcpServers: {
@@ -165,6 +196,19 @@ test('loadConfig rejects non-string args', async () => {
   });
 
   await assert.rejects(loadConfig(path), /Server "broken" "args" must be an array of strings/);
+});
+
+test('loadConfig rejects invalid stdio working directories', async () => {
+  const path = await writeTempConfig({
+    mcpServers: {
+      broken: {
+        command: 'node',
+        cwd: 42
+      }
+    }
+  });
+
+  await assert.rejects(loadConfig(path), /Server "broken" "cwd" must be a non-empty string/);
 });
 
 test('loadConfig rejects non-string env values', async () => {

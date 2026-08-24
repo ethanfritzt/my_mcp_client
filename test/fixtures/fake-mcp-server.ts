@@ -19,6 +19,8 @@ type JsonRpcResponse = {
 
 let buffer = '';
 
+writeWorkingDirectory();
+
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => {
   buffer += chunk;
@@ -217,6 +219,14 @@ function sendError(id: string | number, code: number, message: string): void {
 
 function send(message: JsonRpcResponse): void {
   process.stdout.write(`${JSON.stringify(message)}\n`);
+}
+
+function writeWorkingDirectory(): void {
+  const logPath = process.env.MMC_FAKE_SERVER_CWD_LOG;
+
+  if (logPath) {
+    appendFileSync(logPath, `${process.cwd()}\n`, 'utf8');
+  }
 }
 
 function writeLifecycleEvent(event: string): void {

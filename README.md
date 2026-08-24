@@ -64,6 +64,7 @@ Stdio server config:
     "filesystem": {
       "command": "npx",
       "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"],
+      "cwd": "/tmp",
       "env": {
         "EXAMPLE": "value"
       }
@@ -81,7 +82,7 @@ Streamable HTTP server config:
       "transport": "http",
       "url": "https://mcp.linear.app/mcp",
       "headers": {
-        "Authorization": "Bearer token"
+        "Authorization": "Bearer ${LINEAR_API_KEY}"
       }
     }
   }
@@ -114,13 +115,22 @@ Validation rules:
 - `mcpServers` must be an object.
 - Each stdio server must have a non-empty `command`.
 - Stdio `args`, if present, must be an array of strings.
+- Stdio `cwd`, if present, must be a non-empty string and is used as the spawned server's working directory.
 - Stdio `env`, if present, must be an object with string values.
-- Remote servers must set `transport` to `http` or `sse` and include a valid `url`.
+- Remote servers must set `transport` to `http` or `sse` and include an `http:` or `https:` URL.
 - Remote `headers`, if present, must be an object with string values.
 - `safety.mode`, if present, must be `heuristic` or `allowlist`.
 - `safety.allow`, if present, must be an array of exact `server:tool` names.
 
-`env` is passed through to spawned stdio MCP server processes. `headers` is passed to remote MCP server requests. `mmc` itself does not use environment variables for configuration.
+`env` is passed through to spawned stdio MCP server processes. `cwd` sets their working directory. `headers` is passed to remote MCP server requests. In remote header values, `${ENV_VAR}` references the corresponding process environment variable, so credentials do not need to be stored in the JSON file:
+
+```json
+"headers": {
+  "Authorization": "Bearer ${MCP_API_TOKEN}"
+}
+```
+
+References are resolved only when connecting to the remote server. If a referenced variable is not set, the operation fails with the variable and header name, but never the missing or resolved credential value.
 
 ## Command Reference
 

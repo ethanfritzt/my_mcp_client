@@ -12,7 +12,7 @@
 - `src/index.ts`: executable entrypoint.
 - `src/cli.ts`: command parsing and JSON output.
 - `src/config.ts`: config discovery and validation.
-- `src/mcp-client.ts`: stdio transport, ping/list/call lifecycle, timeout wrapper.
+- `src/mcp-client.ts`: stdio/HTTP/SSE transports, remote header resolution, ping/list/call lifecycle, timeout wrapper.
 - `src/safety.ts`: write-like tool guard.
 
 ## Operational Notes
@@ -22,6 +22,9 @@
 - `ping`, `tools`, `tool`, and `call` all open a fresh MCP client connection and close it after use.
 - `--timeout-ms` wraps connect, request, and cleanup with best-effort shutdown.
 - `--allow-write` only bypasses the tool-name safety gate; it does not change config validation.
+- Stdio servers may set `cwd`; it is passed to the MCP transport as the child process working directory.
+- Remote HTTP/SSE URLs are limited to `http:` and `https:`. Header values support `${ENV_VAR}` references, resolved from the client process environment when connecting.
+- Missing remote header variables produce errors containing only the variable/header/server identifiers, never credential values.
 
 ## Extension Points
 

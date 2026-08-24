@@ -6,6 +6,7 @@ export type StdioServerConfig = {
   transport?: 'stdio';
   command: string;
   args?: string[];
+  cwd?: string;
   env?: Record<string, string>;
 };
 
@@ -137,6 +138,10 @@ function assertServerConfig(value: unknown, path: string, name: string): asserts
       throw new Error(`${prefix} "args" must be an array of strings.`);
     }
 
+    if (server.cwd !== undefined && (typeof server.cwd !== 'string' || server.cwd.trim().length === 0)) {
+      throw new Error(`${prefix} "cwd" must be a non-empty string.`);
+    }
+
     if (server.env !== undefined && !isStringRecord(server.env)) {
       throw new Error(`${prefix} "env" must be an object with string values.`);
     }
@@ -148,10 +153,16 @@ function assertServerConfig(value: unknown, path: string, name: string): asserts
     throw new Error(`${prefix} must include a non-empty string "url".`);
   }
 
+  let url: URL;
+
   try {
-    new URL(server.url);
+    url = new URL(server.url);
   } catch {
-    throw new Error(`${prefix} "url" must be a valid URL.`);
+    throw new Error(`${prefix} "url" must be a valid URL using http: or https:.`);
+  }
+
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error(`${prefix} "url" must use the http: or https: protocol.`);
   }
 
   if (server.headers !== undefined && !isStringRecord(server.headers)) {

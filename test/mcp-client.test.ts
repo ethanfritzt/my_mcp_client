@@ -1,3 +1,4 @@
+import { createServer, type Server } from 'node:http';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -125,6 +126,82 @@ test('MCP client closes the stdio server after success', async () => {
   assert.match(await readFile(logPath, 'utf8'), /closed/);
 });
 
+test('MCP client passes stdio cwd to the transport', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'mmc-cwd-test-'));
+  const logPath = join(directory, 'cwd.log');
+  after(async () => {
+    await rm(directory, { force: true, recursive: true });
+  });
+
+  await pingServer({
+    mcpServers: {
+      fake: {
+        command: process.execPath,
+        args: [fakeServerPath()],
+        cwd: directory,
+        env: { MMC_FAKE_SERVER_CWD_LOG: logPath }
+      }
+    }
+  }, 'fake');
+
+  assert.equal((await readFile(logPath, 'utf8')).trim(), directory);
+});
+
+test('MCP client resolves remote header environment references without exposing them', async () => {
+  const variableName = 'MMC_TEST_REMOTE_TOKEN';
+  const secret = 'remote-secret-value-that-must-not-appear-in-errors';
+  const previous = process.env[variableName];
+  process.env[variableName] = secret;
+  const remote = await startHttpMcpServer();
+
+  try {
+    await pingServer({
+      mcpServers: {
+        remote: {
+          transport: 'http',
+          url: remote.url,
+          headers: { Authorization: `Bearer \${${variableName}}` }
+        }
+      }
+    }, 'remote');
+
+    assert.equal(remote.authorization, `Bearer ${secret}`);
+  } finally {
+    await remote.close();
+    restoreEnvironmentVariable(variableName, previous);
+  }
+});
+
+test('MCP client reports missing remote header variables without exposing values', async () => {
+  const variableName = 'MMC_TEST_MISSING_REMOTE_TOKEN';
+  const secret = 'value-that-must-not-be-echoed';
+  const previous = process.env[variableName];
+  delete process.env[variableName];
+
+  try {
+    await assert.rejects(
+      pingServer({
+        mcpServers: {
+          remote: {
+            transport: 'http',
+            url: 'https://example.com/mcp',
+            headers: { Authorization: `Bearer \${${variableName}}` }
+          }
+        }
+      }, 'remote'),
+      (error: unknown) => {
+        assert(error instanceof Error);
+        assert.match(error.message, new RegExp(`Missing environment variable "${variableName}"`));
+        assert.match(error.message, /remote header "Authorization" on server "remote"/);
+        assert.doesNotMatch(error.message, new RegExp(secret));
+        return true;
+      }
+    );
+  } finally {
+    restoreEnvironmentVariable(variableName, previous);
+  }
+});
+
 test('MCP client closes the stdio server after failure', async () => {
   const logPath = await writeTempLogPath();
 
@@ -150,6 +227,83 @@ function createFakeConfig(env?: Record<string, string>): MmcConfig {
 
 function fakeServerPath(): string {
   return join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-mcp-server.js');
+}
+
+type HttpMcpServer = {
+  url: string;
+  authorization: string | undefined;
+  close: () => Promise<void>;
+};
+
+async function startHttpMcpServer(): Promise<HttpMcpServer> {
+  let authorization: string | undefined;
+  const server = createServer(async (request, response) => {
+    if (request.method === 'DELETE') {
+      response.statusCode = 200;
+      response.end();
+      return;
+    }
+
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+
+    const body = Buffer.concat(chunks).toString('utf8');
+    if (body.length === 0) {
+      response.statusCode = 202;
+      response.end();
+      return;
+    }
+
+    const message = JSON.parse(body) as { id?: string | number; method?: string };
+    authorization = request.headers.authorization;
+
+    if (message.method === 'initialize' || message.method === 'ping') {
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({
+        jsonrpc: '2.0',
+        id: message.id,
+        result: message.method === 'initialize'
+          ? { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'http-test', version: '1.0.0' } }
+          : {}
+      }));
+      return;
+    }
+
+    response.statusCode = 202;
+    response.end();
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve());
+  });
+
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+
+  return {
+    url: `http://127.0.0.1:${address.port}/mcp`,
+    get authorization() {
+      return authorization;
+    },
+    close: () => closeHttpServer(server)
+  };
+}
+
+async function closeHttpServer(server: Server): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  });
+}
+
+function restoreEnvironmentVariable(name: string, value: string | undefined): void {
+  if (value === undefined) {
+    delete process.env[name];
+  } else {
+    process.env[name] = value;
+  }
 }
 
 async function writeTempLogPath(): Promise<string> {

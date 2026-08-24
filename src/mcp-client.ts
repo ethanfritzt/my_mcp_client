@@ -49,7 +49,7 @@ async function withMcpClient<T>(
   const server = getServer(config, serverName);
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const client = new Client({ name: 'my_mcp_client', version: '0.1.0' });
-  const transport = createTransport(server);
+  const transport = createTransport(server, serverName);
 
   try {
     return await withTimeout(
@@ -138,24 +138,48 @@ async function closeClient(client: Client): Promise<void> {
   }
 }
 
-function createTransport(server: ServerConfig): Transport {
+function createTransport(server: ServerConfig, serverName: string): Transport {
   if (server.transport === undefined || server.transport === 'stdio') {
     return new StdioClientTransport({
       command: server.command,
       args: server.args,
+      cwd: server.cwd,
       env: server.env,
       stderr: 'inherit'
     });
   }
 
   const remoteServer = server as HttpServerConfig | SseServerConfig;
-  const requestInit = remoteServer.headers ? { headers: remoteServer.headers } : undefined;
+  const headers = remoteServer.headers
+    ? resolveRemoteHeaders(remoteServer.headers, serverName)
+    : undefined;
+  const requestInit = headers ? { headers } : undefined;
 
   if (remoteServer.transport === 'http') {
     return new StreamableHTTPClientTransport(new URL(remoteServer.url), { requestInit });
   }
 
   return new SSEClientTransport(new URL(remoteServer.url), { requestInit });
+}
+
+function resolveRemoteHeaders(headers: Record<string, string>, serverName: string): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(headers).map(([name, value]) => [name, resolveHeaderValue(value, name, serverName)])
+  );
+}
+
+function resolveHeaderValue(value: string, headerName: string, serverName: string): string {
+  return value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_reference, variableName: string) => {
+    const secret = process.env[variableName];
+
+    if (secret === undefined) {
+      throw new Error(
+        `Missing environment variable "${variableName}" required by remote header "${headerName}" on server "${serverName}".`
+      );
+    }
+
+    return secret;
+  });
 }
 
 function getServer(config: MmcConfig, serverName: string): ServerConfig {
