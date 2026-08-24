@@ -145,6 +145,7 @@ mmc call <server> <tool> '<json>'
 mmc call <server> <tool> --args-file <path>
 mmc call <server> <tool> --output-file result.json
 mmc call <server> <tool> --args-stdin
+mmc call <server> list_issues '<json>' --all-pages
 mmc --validate-args call <server> <tool> '<json>'
 ```
 
@@ -187,9 +188,16 @@ Error codes are stable identifiers. Current codes include `CONFIG_NOT_FOUND`, `C
 --args-file <path>
 --args-stdin
 --output-file <path>  Write the complete call result to this file instead of stdout
+--all-pages           Follow and merge all pages for Linear list_issues
 ```
 
 `--output` is an alias for `--output-file`. Output files are overwritten when the call succeeds. No output is truncated. `--compact` removes indentation from JSON output (including output files); without it, existing pretty-printed output is unchanged.
+
+`--all-pages` is available for the Linear `list_issues` tool. It follows the
+`hasNextPage`/`cursor` response contract, merges `issues` in page order, and
+uses one MCP connection for the complete operation. Pagination stops safely on
+invalid or repeated cursors and has a 100-page maximum. Without `--all-pages`,
+`call` remains a single MCP tool call and returns the raw result unchanged.
 
 Examples:
 
@@ -201,6 +209,7 @@ mmc tool linear list_issues
 mmc call linear list_issues '{"assignee":"me"}'
 mmc call linear list_issues --args-file args.json
 cat args.json | mmc call linear list_issues --args-stdin
+mmc call linear list_issues '{"assignee":"me"}' --all-pages
 ```
 
 Output shape:
@@ -269,7 +278,8 @@ src/cli.ts        command parsing, JSON input parsing, JSON output
 src/config.ts     config discovery and validation
 src/safety.ts     write-like tool call guard
 src/validation.ts JSON Schema tool-argument preflight validation
-src/mcp-client.ts MCP server lookup, stdio/HTTP/SSE transports, timeout, cleanup
+src/mcp-client.ts MCP server lookup, stdio/HTTP/SSE transports, timeout, cleanup, and calls
+src/pagination.ts  safe Linear list_issues pagination and deterministic merging
 ```
 
 ## Developer Handoff

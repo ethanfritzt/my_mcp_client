@@ -22,6 +22,7 @@ type ToolArgsOptions = {
   argsStdin?: boolean;
   outputFile?: string;
   output?: string;
+  allPages?: boolean;
 };
 
 type ToolListOptions = {
@@ -122,6 +123,7 @@ export async function runCli(argv: string[]): Promise<void> {
     .option('--args-stdin', 'Read tool arguments as JSON from stdin')
     .option('--output-file <path>', 'Write the call result as JSON to a file instead of stdout')
     .option('--output <path>', 'Alias for --output-file')
+    .option('--all-pages', 'Follow and merge all pages for Linear list_issues')
     .action(async (
       server: string,
       tool: string,
@@ -150,7 +152,8 @@ export async function runCli(argv: string[]): Promise<void> {
 
       const result = await callTool(config, server, tool, args, {
         timeoutMs: parseTimeoutMs(options.timeoutMs),
-        signal: shutdown.signal
+        signal: shutdown.signal,
+        allPages: Boolean(argsOptions.allPages)
       });
       if (outputFile !== undefined) {
         await writeJsonFile(outputFile, result, isCompactJson(options));

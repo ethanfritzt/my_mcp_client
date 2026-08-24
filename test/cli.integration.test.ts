@@ -179,6 +179,47 @@ test('CLI reports a stable error when an output file cannot be written', async (
   assert.equal(result.stdout, '');
 });
 
+test('CLI call --all-pages merges Linear list_issues pages', async () => {
+  const configPath = await writeFakeConfig({ MMC_FAKE_SERVER_ISSUES_PAGINATION: 'pages' });
+  const result = await runCliCaptured([
+    'call',
+    'fake',
+    'list_issues',
+    '{"assignee":"me"}',
+    '--all-pages',
+    '--config',
+    configPath
+  ]);
+
+  assert.equal(result.exitCode, undefined);
+  assert.deepEqual(JSON.parse(result.stdout).structuredContent, {
+    hasNextPage: false,
+    cursor: null,
+    issues: [
+      { identifier: 'ISSUE-1' },
+      { identifier: 'ISSUE-2' },
+      { identifier: 'ISSUE-3' },
+      { identifier: 'ISSUE-4' }
+    ]
+  });
+});
+
+test('CLI call remains single-page by default', async () => {
+  const configPath = await writeFakeConfig({ MMC_FAKE_SERVER_ISSUES_PAGINATION: 'pages' });
+  const result = await runCliCaptured([
+    'call',
+    'fake',
+    'list_issues',
+    '{}',
+    '--config',
+    configPath
+  ]);
+
+  assert.equal(result.exitCode, undefined);
+  assert.equal(JSON.parse(result.stdout).structuredContent.issues.length, 2);
+  assert.equal(JSON.parse(result.stdout).structuredContent.hasNextPage, true);
+});
+
 test('CLI validates arguments when explicitly enabled', async () => {
   const configPath = await writeFakeConfig();
   const result = await runCliCaptured([

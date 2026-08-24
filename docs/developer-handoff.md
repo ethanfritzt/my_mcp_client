@@ -15,7 +15,8 @@
 - `src/cli.ts`: command parsing, signal handlers, JSON input/output, and error formatting.
 - `src/config.ts`: config discovery and validation.
 - `src/errors.ts`: stable error codes, typed errors, and sensitive-value redaction.
-- `src/mcp-client.ts`: stdio/HTTP/SSE transports, remote header resolution, request cancellation, ping/list/call lifecycle, timeout, and cleanup.
+- `src/mcp-client.ts`: stdio/HTTP/SSE transports, remote header resolution, request cancellation, ping/list/call lifecycle, timeout, cleanup, and paginated calls.
+- `src/pagination.ts`: reusable Linear `list_issues` cursor pagination, validation, max-page guard, and deterministic issue merging.
 - `src/safety.ts`: write-like tool guard.
 
 ## Operational Notes
@@ -31,6 +32,7 @@
 - Remote HTTP/SSE URLs are limited to `http:` and `https:`. Header values support `${ENV_VAR}` references, resolved from the client process environment when connecting.
 - Missing remote header variables produce errors containing only the variable/header/server identifiers, never credential values.
 - `--validate-args` is opt-in and performs an additional `tools/list` before `tools/call`; invalid arguments fail without invoking the tool.
+- `call --all-pages` is limited to Linear `list_issues`, follows pages over one MCP connection, and stops with an error for invalid/repeated cursors or after 100 pages.
 
 ## Extension Points
 

@@ -44,6 +44,106 @@ test('listTools rejects invalid pagination cursors', async () => {
   );
 });
 
+test('callTool follows and merges Linear list_issues pages on one MCP connection', async () => {
+  const logPath = await writeTempLogPath();
+  const result = await callTool(
+    createFakeConfig({
+      MMC_FAKE_SERVER_ISSUES_PAGINATION: 'pages',
+      MMC_FAKE_SERVER_LOG: logPath
+    }),
+    'fake',
+    'list_issues',
+    { assignee: 'me' },
+    { allPages: true }
+  ) as { structuredContent: { hasNextPage: boolean; cursor: string | null; issues: Array<{ identifier: string }> } };
+
+  assert.deepEqual(result.structuredContent, {
+    hasNextPage: false,
+    cursor: null,
+    issues: [
+      { identifier: 'ISSUE-1' },
+      { identifier: 'ISSUE-2' },
+      { identifier: 'ISSUE-3' },
+      { identifier: 'ISSUE-4' }
+    ]
+  });
+
+  const lifecycle = await readFile(logPath, 'utf8');
+  assert.equal((lifecycle.match(/started/g) ?? []).length, 1);
+  assert.equal((lifecycle.match(/call:list_issues/g) ?? []).length, 2);
+});
+
+test('callTool rejects repeated Linear list_issues cursors', async () => {
+  await assert.rejects(
+    callTool(
+      createFakeConfig({ MMC_FAKE_SERVER_ISSUES_PAGINATION: 'repeat' }),
+      'fake',
+      'list_issues',
+      {},
+      { allPages: true }
+    ),
+    /repeated pagination cursor: issue-2/
+  );
+});
+
+test('callTool rejects invalid Linear list_issues cursors', async () => {
+  await assert.rejects(
+    callTool(
+      createFakeConfig({ MMC_FAKE_SERVER_ISSUES_PAGINATION: 'invalid' }),
+      'fake',
+      'list_issues',
+      {},
+      { allPages: true }
+    ),
+    /invalid pagination cursor/
+  );
+});
+
+test('callTool enforces the Linear list_issues max-page guard', async () => {
+  await assert.rejects(
+    callTool(
+      createFakeConfig({ MMC_FAKE_SERVER_ISSUES_PAGINATION: 'many' }),
+      'fake',
+      'list_issues',
+      {},
+      { allPages: true, maxPages: 2 }
+    ),
+    /exceeded the maximum page limit of 2/
+  );
+});
+
+test('callTool applies timeout across all Linear list_issues pages', async () => {
+  await assert.rejects(
+    callTool(
+      createFakeConfig({
+        MMC_FAKE_SERVER_ISSUES_PAGINATION: 'pages',
+        MMC_FAKE_SERVER_ISSUES_HANG_CURSOR: 'issue-2'
+      }),
+      'fake',
+      'list_issues',
+      {},
+      { allPages: true, timeoutMs: 50 }
+    ),
+    /MCP operation timed out after 50ms for server "fake"\./
+  );
+});
+
+test('callTool propagates Linear list_issues page errors', async () => {
+  await assert.rejects(
+    callTool(
+      createFakeConfig({
+        MMC_FAKE_SERVER_ISSUES_PAGINATION: 'pages',
+        MMC_FAKE_SERVER_ISSUES_ERROR_CURSOR: 'issue-2'
+      }),
+      'fake',
+      'list_issues',
+      {},
+      { allPages: true }
+    ),
+    /Intentional issue page failure for cursor: issue-2/
+  );
+});
+
 test('listTools applies the timeout across all paginated requests', async () => {
   await assert.rejects(
     listTools(

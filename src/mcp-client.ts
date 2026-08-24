@@ -3,6 +3,11 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import type { Transport } from '@modelcontextprotocol/client';
 import type { HttpServerConfig, MmcConfig, ServerConfig, SseServerConfig } from './config.js';
 import { errorMessage, MmcError } from './errors.js';
+import {
+  DEFAULT_MAX_PAGES,
+  paginateLinearIssues,
+  type LinearIssuesPage
+} from './pagination.js';
 
 export type MmcTool = {
   name: string;
@@ -18,6 +23,10 @@ export type McpClientOptions = {
   timeoutMs?: number;
   /** Cancels the active connection and request when the caller is shutting down. */
   signal?: AbortSignal;
+  /** Follow Linear list_issues pages and merge their issues in server order. */
+  allPages?: boolean;
+  /** Internal/test override for the safety page guard. */
+  maxPages?: number;
 };
 
 type ConnectedMcpClient = {
@@ -41,7 +50,32 @@ export async function callTool(
   args: Record<string, unknown>,
   options: McpClientOptions = {}
 ): Promise<unknown> {
-  return withMcpClient(config, serverName, options, async (client) => client.callTool(toolName, args));
+  if (options.allPages && toolName !== 'list_issues') {
+    throw new MmcError('INVALID_ARGUMENTS', '--all-pages is only supported for the Linear list_issues tool.');
+  }
+
+  return withMcpClient(config, serverName, options, async (client) => {
+    if (!options.allPages) {
+      return client.callTool(toolName, args);
+    }
+
+    let firstResponse: unknown;
+    let hasFirstResponse = false;
+    const mergedPage = await paginateLinearIssues(
+      async (cursor) => {
+        const pageArgs = cursor === undefined ? args : { ...args, cursor };
+        const response = await client.callTool(toolName, pageArgs);
+        if (!hasFirstResponse) {
+          firstResponse = response;
+          hasFirstResponse = true;
+        }
+        return extractLinearIssuesPage(response).page;
+      },
+      { maxPages: options.maxPages ?? DEFAULT_MAX_PAGES }
+    );
+
+    return mergeLinearIssuesPage(firstResponse, mergedPage);
+  });
 }
 
 async function withMcpClient<T>(
@@ -117,6 +151,96 @@ async function withMcpClient<T>(
   } finally {
     await closeClient(client, transport);
   }
+}
+
+type ExtractedLinearIssuesPage = {
+  page: LinearIssuesPage;
+};
+
+function extractLinearIssuesPage(value: unknown): ExtractedLinearIssuesPage {
+  if (isLinearIssuesPage(value)) {
+    return { page: value };
+  }
+
+  if (isRecord(value) && isLinearIssuesPage(value.structuredContent)) {
+    return { page: value.structuredContent };
+  }
+
+  if (isRecord(value) && Array.isArray(value.content)) {
+    for (const item of value.content) {
+      if (!isRecord(item) || typeof item.text !== 'string') {
+        continue;
+      }
+
+      try {
+        const parsed = JSON.parse(item.text) as unknown;
+        if (isLinearIssuesPage(parsed)) {
+          return { page: parsed };
+        }
+      } catch {
+        // Try the next text block. The normal MCP result may contain other text.
+      }
+    }
+  }
+
+  throw new Error('Linear list_issues returned an invalid paginated response.');
+}
+
+function mergeLinearIssuesPage(value: unknown, page: LinearIssuesPage): unknown {
+  if (isLinearIssuesPage(value)) {
+    return { ...value, ...page };
+  }
+
+  if (!isRecord(value)) {
+    throw new Error('Linear list_issues returned an invalid paginated response.');
+  }
+
+  let merged: Record<string, unknown> = value;
+  let foundPage = false;
+
+  if (isLinearIssuesPage(value.structuredContent)) {
+    merged = { ...merged, structuredContent: { ...value.structuredContent, ...page } };
+    foundPage = true;
+  }
+
+  if (Array.isArray(value.content)) {
+    const content = value.content.map((item) => {
+      if (!isRecord(item) || typeof item.text !== 'string') {
+        return item;
+      }
+
+      try {
+        const parsed = JSON.parse(item.text) as unknown;
+        if (!isLinearIssuesPage(parsed)) {
+          return item;
+        }
+
+        foundPage = true;
+        return { ...item, text: JSON.stringify({ ...parsed, ...page }) };
+      } catch {
+        return item;
+      }
+    });
+    merged = { ...merged, content };
+  }
+
+  if (!foundPage) {
+    throw new Error('Linear list_issues returned an invalid paginated response.');
+  }
+
+  return merged;
+}
+
+function isLinearIssuesPage(value: unknown): value is LinearIssuesPage {
+  return Boolean(
+    isRecord(value) &&
+      typeof value.hasNextPage === 'boolean' &&
+      Array.isArray(value.issues)
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
 async function withTimeout<T>(

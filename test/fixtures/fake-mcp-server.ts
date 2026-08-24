@@ -20,6 +20,7 @@ type JsonRpcResponse = {
 let buffer = '';
 
 writeWorkingDirectory();
+writeLifecycleEvent('started');
 
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => {
@@ -88,6 +89,23 @@ function handleLine(line: string): void {
     return;
   }
 
+  if (message.method === 'tools/call' && getToolName(message.params) === 'list_issues') {
+    const cursor = getToolArgumentCursor(message.params);
+    if (
+      process.env.MMC_FAKE_SERVER_ISSUES_HANG_CURSOR !== undefined &&
+      process.env.MMC_FAKE_SERVER_ISSUES_HANG_CURSOR === cursor
+    ) {
+      return;
+    }
+    if (
+      process.env.MMC_FAKE_SERVER_ISSUES_ERROR_CURSOR !== undefined &&
+      process.env.MMC_FAKE_SERVER_ISSUES_ERROR_CURSOR === cursor
+    ) {
+      sendError(message.id, -32603, `Intentional issue page failure for cursor: ${cursor}`);
+      return;
+    }
+  }
+
   switch (message.method) {
     case 'initialize':
       sendResult(message.id, {
@@ -149,6 +167,14 @@ function handleToolCall(id: string | number, params: unknown): void {
         structuredContent: { deleted: true }
       });
       break;
+    case 'list_issues': {
+      const page = getIssuesPage(args);
+      sendResult(id, {
+        content: [{ type: 'text', text: JSON.stringify(page) }],
+        structuredContent: page
+      });
+      break;
+    }
     default:
       sendError(id, -32602, `Unknown tool: ${name}`);
   }
@@ -179,6 +205,63 @@ function getToolsPage(params: unknown): { tools: unknown[]; nextCursor?: unknown
   }
 
   return { tools: [] };
+}
+
+type FakeIssuesPage = {
+  hasNextPage: boolean;
+  cursor: string | null;
+  issues: Array<{ identifier: string }>;
+};
+
+function getIssuesPage(args: Record<string, unknown>): FakeIssuesPage {
+  const cursor = typeof args.cursor === 'string' ? args.cursor : undefined;
+  const mode = process.env.MMC_FAKE_SERVER_ISSUES_PAGINATION;
+  const issues = (start: number, end: number) => Array.from(
+    { length: end - start + 1 },
+    (_, index) => ({ identifier: `ISSUE-${start + index}` })
+  );
+
+  if (mode === 'invalid') {
+    return { hasNextPage: true, cursor: '', issues: issues(1, 2) };
+  }
+
+  if (cursor === undefined) {
+    return mode === 'many'
+      ? { hasNextPage: true, cursor: 'issue-2', issues: issues(1, 2) }
+      : { hasNextPage: true, cursor: 'issue-2', issues: issues(1, 2) };
+  }
+
+  const pageNumber = Number(cursor.replace('issue-', ''));
+  if (!Number.isSafeInteger(pageNumber) || pageNumber < 2) {
+    return { hasNextPage: false, cursor: null, issues: [] };
+  }
+
+  if (mode === 'repeat') {
+    return { hasNextPage: true, cursor, issues: issues(pageNumber + 1, pageNumber + 2) };
+  }
+
+  if (mode === 'many' && pageNumber < 105) {
+    return { hasNextPage: true, cursor: `issue-${pageNumber + 1}`, issues: issues(pageNumber + 1, pageNumber + 2) };
+  }
+
+  return { hasNextPage: false, cursor: null, issues: issues(pageNumber + 1, pageNumber + 2) };
+}
+
+function getToolName(params: unknown): string | undefined {
+  return params && typeof params === 'object' && 'name' in params && typeof params.name === 'string'
+    ? params.name
+    : undefined;
+}
+
+function getToolArgumentCursor(params: unknown): string | undefined {
+  if (!params || typeof params !== 'object' || !('arguments' in params)) {
+    return undefined;
+  }
+
+  const args = params.arguments;
+  return args && typeof args === 'object' && 'cursor' in args && typeof args.cursor === 'string'
+    ? args.cursor
+    : undefined;
 }
 
 function getCursor(params: unknown): string | undefined {
