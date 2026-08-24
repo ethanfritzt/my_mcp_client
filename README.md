@@ -138,9 +138,12 @@ References are resolved only when connecting to the remote server. If a referenc
 mmc servers
 mmc ping <server>
 mmc tools <server>
+mmc tools <server> --names-only
+mmc tools <server> --summary
 mmc tool <server> <tool>
 mmc call <server> <tool> '<json>'
 mmc call <server> <tool> --args-file <path>
+mmc call <server> <tool> --output-file result.json
 mmc call <server> <tool> --args-stdin
 mmc --validate-args call <server> <tool> '<json>'
 ```
@@ -153,6 +156,7 @@ Global flags:
 --allow-write
 --validate-args
 --json-errors
+--compact             (`--compact-json` is an alias)
 ```
 
 `--json-errors` is opt-in. On failure, it writes this shape to stderr and keeps stdout empty:
@@ -166,16 +170,26 @@ Global flags:
 }
 ```
 
-Error codes are stable identifiers. Current codes include `CONFIG_NOT_FOUND`, `CONFIG_READ_FAILED`, `CONFIG_INVALID`, `INVALID_ARGUMENTS`, `ARGUMENTS_READ_FAILED`, `CLI_USAGE`, `INVALID_TIMEOUT`, `SAFETY_BLOCKED`, `SERVER_NOT_FOUND`, `TOOL_NOT_FOUND`, `MCP_TIMEOUT`, `MCP_CANCELLED`, `MCP_ERROR`, and `INTERNAL_ERROR`. Error messages are redacted for common credentials, tokens, passwords, and URL credentials. The default human-readable stderr output is unchanged.
+Error codes are stable identifiers. Current codes include `CONFIG_NOT_FOUND`, `CONFIG_READ_FAILED`, `CONFIG_INVALID`, `INVALID_ARGUMENTS`, `ARGUMENTS_READ_FAILED`, `CLI_USAGE`, `INVALID_TIMEOUT`, `INVALID_OUTPUT_OPTIONS`, `OUTPUT_SERIALIZATION_FAILED`, `OUTPUT_WRITE_FAILED`, `SAFETY_BLOCKED`, `SERVER_NOT_FOUND`, `TOOL_NOT_FOUND`, `MCP_TIMEOUT`, `MCP_CANCELLED`, `MCP_ERROR`, and `INTERNAL_ERROR`. Error messages are redacted for common credentials, tokens, passwords, and URL credentials. The default human-readable stderr output is unchanged.
 
 `--validate-args` opts into preflight validation of `call` arguments against the selected tool's server-provided `inputSchema`. It performs `tools/list`, and only sends `tools/call` when validation succeeds. Validation failures are reported on stderr and the tool is not invoked.
 
-`call` argument options:
+`tools` output options:
+
+```text
+--names-only       Print a JSON array of tool names (`--name-only` is an alias)
+--summary          Print a JSON array of names and descriptions, without schemas
+```
+
+`call` argument and output options:
 
 ```text
 --args-file <path>
 --args-stdin
+--output-file <path>  Write the complete call result to this file instead of stdout
 ```
+
+`--output` is an alias for `--output-file`. Output files are overwritten when the call succeeds. No output is truncated. `--compact` removes indentation from JSON output (including output files); without it, existing pretty-printed output is unchanged.
 
 Examples:
 
@@ -193,9 +207,11 @@ Output shape:
 
 - `servers` prints `[{ name, transport }]`, where transport is `stdio`, `http`, or `sse`.
 - `ping` prints `{ ok: true, server }`.
-- `tools` prints the tool list returned by the server.
+- `tools` prints the tool list returned by the server. `--names-only` prints only a JSON array of names; `--summary` prints names and descriptions without `inputSchema`.
 - `tool` prints the matching tool schema.
-- `call` prints the raw MCP tool result.
+- `call` prints the raw MCP tool result, or writes that complete result to `--output-file` without printing it to stdout.
+
+All output modes remain valid JSON. The default output is unchanged, and large responses are never silently truncated.
 
 ## Safety
 

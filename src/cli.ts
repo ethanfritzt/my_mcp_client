@@ -1,8 +1,9 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { Command } from 'commander';
 import { getServerTransport, loadConfig } from './config.js';
 import { asMmcError, errorMessage, MmcError } from './errors.js';
 import { callTool, DEFAULT_TIMEOUT_MS, listTools, pingServer } from './mcp-client.js';
+import type { MmcTool } from './mcp-client.js';
 import { assertSafeToolCall } from './safety.js';
 import { validateToolArgs } from './validation.js';
 
@@ -12,11 +13,21 @@ type GlobalOptions = {
   validateArgs?: boolean;
   timeoutMs?: string;
   jsonErrors?: boolean;
+  compact?: boolean;
+  compactJson?: boolean;
 };
 
 type ToolArgsOptions = {
   argsFile?: string;
   argsStdin?: boolean;
+  outputFile?: string;
+  output?: string;
+};
+
+type ToolListOptions = {
+  namesOnly?: boolean;
+  nameOnly?: boolean;
+  summary?: boolean;
 };
 
 type Shutdown = {
@@ -36,7 +47,9 @@ export async function runCli(argv: string[]): Promise<void> {
     .option('--allow-write', 'Allow likely destructive tool calls')
     .option('--validate-args', 'Validate tool arguments against the server-provided JSON Schema before calling')
     .option('--timeout-ms <ms>', 'MCP operation timeout in milliseconds', String(DEFAULT_TIMEOUT_MS))
-    .option('--json-errors', 'Print failures as machine-readable JSON on stderr');
+    .option('--json-errors', 'Print failures as machine-readable JSON on stderr')
+    .option('--compact', 'Print JSON without indentation')
+    .option('--compact-json', 'Alias for --compact');
   program.exitOverride();
   // Commander otherwise writes parser failures before the catch block, which would
   // make --json-errors produce a mixed human/JSON stderr stream.
@@ -52,7 +65,7 @@ export async function runCli(argv: string[]): Promise<void> {
         name,
         transport: getServerTransport(server)
       }));
-      printJson(servers);
+      printJson(servers, isCompactJson(options));
     });
 
   program
@@ -63,18 +76,22 @@ export async function runCli(argv: string[]): Promise<void> {
       const options = program.opts<GlobalOptions>();
       const config = await loadConfig(options.config);
       await pingServer(config, server, { timeoutMs: parseTimeoutMs(options.timeoutMs), signal: shutdown.signal });
-      printJson({ ok: true, server });
+      printJson({ ok: true, server }, isCompactJson(options));
     });
 
   program
     .command('tools')
     .description('List tools exposed by an MCP server')
     .argument('<server>', 'Configured server name')
-    .action(async (server: string) => {
+    .option('--names-only', 'Print only tool names')
+    .option('--name-only', 'Alias for --names-only')
+    .option('--summary', 'Print tool names and descriptions without input schemas')
+    .action(async (server: string, toolOptions: ToolListOptions) => {
+      validateToolOutputOptions(toolOptions);
       const options = program.opts<GlobalOptions>();
       const config = await loadConfig(options.config);
       const tools = await listTools(config, server, { timeoutMs: parseTimeoutMs(options.timeoutMs), signal: shutdown.signal });
-      printJson(tools);
+      printJson(formatTools(tools, toolOptions), isCompactJson(options));
     });
 
   program
@@ -92,7 +109,7 @@ export async function runCli(argv: string[]): Promise<void> {
         throw new MmcError('TOOL_NOT_FOUND', `Tool not found: ${tool}`);
       }
 
-      printJson(match);
+      printJson(match, isCompactJson(options));
     });
 
   program
@@ -103,6 +120,8 @@ export async function runCli(argv: string[]): Promise<void> {
     .argument('[json]', 'Tool arguments as a JSON object')
     .option('--args-file <path>', 'Read tool arguments from a JSON file')
     .option('--args-stdin', 'Read tool arguments as JSON from stdin')
+    .option('--output-file <path>', 'Write the call result as JSON to a file instead of stdout')
+    .option('--output <path>', 'Alias for --output-file')
     .action(async (
       server: string,
       tool: string,
@@ -110,6 +129,7 @@ export async function runCli(argv: string[]): Promise<void> {
       argsOptions: ToolArgsOptions
     ) => {
       const options = program.opts<GlobalOptions>();
+      const outputFile = getOutputFile(argsOptions);
       const config = await loadConfig(options.config);
       assertSafeToolCall(tool, Boolean(options.allowWrite), server, config.safety);
 
@@ -132,7 +152,11 @@ export async function runCli(argv: string[]): Promise<void> {
         timeoutMs: parseTimeoutMs(options.timeoutMs),
         signal: shutdown.signal
       });
-      printJson(result);
+      if (outputFile !== undefined) {
+        await writeJsonFile(outputFile, result, isCompactJson(options));
+      } else {
+        printJson(result, isCompactJson(options));
+      }
     });
 
   try {
@@ -226,8 +250,74 @@ async function readStdin(input: AsyncIterable<Uint8Array | string>): Promise<str
   return chunks.join('');
 }
 
-function printJson(value: unknown): void {
-  console.log(JSON.stringify(value, null, 2));
+function formatTools(tools: MmcTool[], options: ToolListOptions): unknown {
+  validateToolOutputOptions(options);
+  const namesOnly = Boolean(options.namesOnly || options.nameOnly);
+
+  if (namesOnly) {
+    return tools.map((tool) => tool.name);
+  }
+
+  if (options.summary) {
+    return tools.map(({ name, description }) => (
+      description === undefined ? { name } : { name, description }
+    ));
+  }
+
+  return tools;
+}
+
+function validateToolOutputOptions(options: ToolListOptions): void {
+  if ((options.namesOnly || options.nameOnly) && options.summary) {
+    throw new MmcError('INVALID_OUTPUT_OPTIONS', 'Use only one of --names-only and --summary.');
+  }
+}
+
+function isCompactJson(options: GlobalOptions): boolean {
+  return Boolean(options.compact || options.compactJson);
+}
+
+function getOutputFile(options: ToolArgsOptions): string | undefined {
+  if (options.outputFile !== undefined && options.output !== undefined) {
+    throw new MmcError('INVALID_OUTPUT_OPTIONS', 'Specify only one of --output-file or --output.');
+  }
+
+  return options.outputFile ?? options.output;
+}
+
+async function writeJsonFile(path: string, value: unknown, compact: boolean): Promise<void> {
+  const output = `${serializeJson(value, compact)}\n`;
+
+  try {
+    await writeFile(path, output, 'utf8');
+  } catch (error) {
+    throw new MmcError('OUTPUT_WRITE_FAILED', `Failed to write call result to "${path}": ${errorMessage(error)}`, {
+      cause: error
+    });
+  }
+}
+
+function printJson(value: unknown, compact = false): void {
+  console.log(serializeJson(value, compact));
+}
+
+function serializeJson(value: unknown, compact: boolean): string {
+  try {
+    const serialized = JSON.stringify(value, null, compact ? undefined : 2);
+    if (serialized === undefined) {
+      throw new Error('The value is not JSON serializable.');
+    }
+
+    return serialized;
+  } catch (error) {
+    if (error instanceof MmcError) {
+      throw error;
+    }
+
+    throw new MmcError('OUTPUT_SERIALIZATION_FAILED', `Unable to serialize JSON output: ${errorMessage(error)}`, {
+      cause: error
+    });
+  }
 }
 
 function installSignalHandlers(): Shutdown {

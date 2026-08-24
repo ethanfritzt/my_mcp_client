@@ -44,6 +44,40 @@ test('CLI tools lists tools from a stdio MCP server', async () => {
   );
 });
 
+test('CLI tools can print names only', async () => {
+  const configPath = await writeFakeConfig();
+  const result = await runCliCaptured(['tools', 'fake', '--names-only', '--config', configPath]);
+
+  assert.equal(result.exitCode, undefined);
+  assert.deepEqual(JSON.parse(result.stdout), ['echo', 'add', 'fail_tool', 'delete_issue']);
+});
+
+test('CLI tools summary omits input schemas', async () => {
+  const configPath = await writeFakeConfig();
+  const result = await runCliCaptured(['tools', 'fake', '--summary', '--config', configPath]);
+
+  assert.equal(result.exitCode, undefined);
+  assert.deepEqual(JSON.parse(result.stdout), [
+    { name: 'echo', description: 'Echo a message.' },
+    { name: 'add', description: 'Add two numbers.' },
+    { name: 'fail_tool', description: 'Return a tool-level error.' },
+    { name: 'delete_issue', description: 'Write-like tool for safety tests.' }
+  ]);
+  assert.doesNotMatch(result.stdout, /inputSchema/);
+});
+
+test('CLI compact output remains valid JSON without pretty-print whitespace', async () => {
+  const configPath = await writeFakeConfig();
+  const result = await runCliCaptured(['--compact', 'servers', '--config', configPath]);
+
+  assert.equal(result.exitCode, undefined);
+  assert.deepEqual(JSON.parse(result.stdout), [
+    { name: 'fake', transport: 'stdio' },
+    { name: 'remote', transport: 'http' }
+  ]);
+  assert.equal(result.stdout.includes('\n'), false);
+});
+
 test('CLI tool prints one matching tool', async () => {
   const configPath = await writeFakeConfig();
   const result = await runCliCaptured(['tool', 'fake', 'echo', '--config', configPath]);
@@ -70,6 +104,79 @@ test('CLI call invokes a stdio MCP tool', async () => {
     content: [{ type: 'text', text: 'hello' }],
     structuredContent: { echoed: 'hello' }
   });
+});
+
+test('CLI call writes the complete result to an explicit output file', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'mmc-output-test-'));
+  const outputPath = join(directory, 'result.json');
+  after(async () => {
+    await rm(directory, { force: true, recursive: true });
+  });
+
+  const configPath = await writeFakeConfig();
+  const result = await runCliCaptured([
+    '--compact',
+    'call',
+    'fake',
+    'echo',
+    '{"message":"hello"}',
+    '--output-file',
+    outputPath,
+    '--config',
+    configPath
+  ]);
+
+  assert.equal(result.exitCode, undefined);
+  assert.equal(result.stdout, '');
+  assert.deepEqual(JSON.parse(await readFile(outputPath, 'utf8')), {
+    content: [{ type: 'text', text: 'hello' }],
+    structuredContent: { echoed: 'hello' }
+  });
+});
+
+test('CLI reports a stable error when output file aliases conflict', async () => {
+  const result = await runCliCaptured([
+    '--json-errors',
+    'call',
+    'fake',
+    'echo',
+    '{}',
+    '--output-file',
+    '/tmp/result-a.json',
+    '--output',
+    '/tmp/result-b.json'
+  ]);
+
+  assert.equal(result.exitCode, 1);
+  assert.deepEqual(JSON.parse(result.stderr).error, {
+    code: 'INVALID_OUTPUT_OPTIONS',
+    message: 'Specify only one of --output-file or --output.'
+  });
+  assert.equal(result.stdout, '');
+});
+
+test('CLI reports a stable error when an output file cannot be written', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'mmc-output-error-test-'));
+  after(async () => {
+    await rm(directory, { force: true, recursive: true });
+  });
+
+  const configPath = await writeFakeConfig();
+  const result = await runCliCaptured([
+    '--json-errors',
+    'call',
+    'fake',
+    'echo',
+    '{}',
+    '--output-file',
+    join(directory, 'missing', 'result.json'),
+    '--config',
+    configPath
+  ]);
+
+  assert.equal(result.exitCode, 1);
+  assert.equal(JSON.parse(result.stderr).error.code, 'OUTPUT_WRITE_FAILED');
+  assert.equal(result.stdout, '');
 });
 
 test('CLI validates arguments when explicitly enabled', async () => {
