@@ -5,6 +5,7 @@ import { asMmcError, errorMessage, MmcError } from './errors.js';
 import { callTool, DEFAULT_TIMEOUT_MS, listTools, pingServer } from './mcp-client.js';
 import type { MmcTool } from './mcp-client.js';
 import { assertSafeToolCall } from './safety.js';
+import { buildLinearTaskReport, parseLinearReportView } from './linear-report.js';
 import { validateToolArgs } from './validation.js';
 
 type GlobalOptions = {
@@ -29,6 +30,10 @@ type ToolListOptions = {
   namesOnly?: boolean;
   nameOnly?: boolean;
   summary?: boolean;
+};
+
+type ReportOptions = {
+  view?: string;
 };
 
 type Shutdown = {
@@ -111,6 +116,24 @@ export async function runCli(argv: string[]): Promise<void> {
       }
 
       printJson(match, isCompactJson(options));
+    });
+
+  program
+    .command('report')
+    .description('Report actionable tasks from Linear list_issues output')
+    .argument('<server>', 'Configured Linear MCP server name')
+    .argument('[json]', 'Optional JSON arguments for list_issues', '{}')
+    .option('--view <view>', 'Report active tasks or all returned tasks (active|all)', 'active')
+    .action(async (server: string, json: string, reportOptions: ReportOptions) => {
+      const options = program.opts<GlobalOptions>();
+      const view = parseLinearReportView(reportOptions.view);
+      const config = await loadConfig(options.config);
+      assertSafeToolCall('list_issues', Boolean(options.allowWrite), server, config.safety);
+      const result = await callTool(config, server, 'list_issues', parseToolArgs(json), {
+        timeoutMs: parseTimeoutMs(options.timeoutMs),
+        signal: shutdown.signal
+      });
+      printJson(buildLinearTaskReport(result, view));
     });
 
   program

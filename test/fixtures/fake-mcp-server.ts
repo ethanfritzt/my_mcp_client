@@ -168,11 +168,55 @@ function handleToolCall(id: string | number, params: unknown): void {
       });
       break;
     case 'list_issues': {
-      const page = getIssuesPage(args);
-      sendResult(id, {
-        content: [{ type: 'text', text: JSON.stringify(page) }],
-        structuredContent: page
-      });
+      if (process.env.MMC_FAKE_SERVER_LINEAR_REPORT === '1') {
+        sendResult(id, {
+          structuredContent: {
+            issues: [
+              {
+                id: '1',
+                identifier: 'LIN-1',
+                title: 'Verify release',
+                status: { name: 'UAT', type: 'completed' },
+                archived: false
+              },
+              {
+                id: '2',
+                identifier: 'LIN-2',
+                title: 'Ship release',
+                status: { name: 'Done', type: 'completed' },
+                archived: false
+              },
+              {
+                id: '3',
+                identifier: 'LIN-3',
+                title: 'Canceled experiment',
+                status: { name: 'Canceled', type: 'canceled' },
+                archived: false
+              },
+              {
+                id: '4',
+                identifier: 'LIN-4',
+                title: 'Duplicate report',
+                status: { name: 'Duplicate', type: 'completed' },
+                archived: true
+              },
+              {
+                id: '5',
+                identifier: 'LIN-5',
+                title: 'Build feature',
+                status: { name: 'In Progress', type: 'started' },
+                archived: false
+              }
+            ]
+          }
+        });
+      } else {
+        const page = getIssuesPage(args);
+        sendResult(id, {
+          content: [{ type: 'text', text: JSON.stringify(page) }],
+          structuredContent: page
+        });
+      }
       break;
     }
     default:
@@ -273,7 +317,7 @@ function getCursor(params: unknown): string | undefined {
 }
 
 function getTools(): unknown[] {
-  return [
+  const tools = [
     {
       name: 'echo',
       description: 'Echo a message.',
@@ -304,6 +348,16 @@ function getTools(): unknown[] {
       inputSchema: { type: 'object' }
     }
   ];
+
+  if (process.env.MMC_FAKE_SERVER_LINEAR_REPORT === '1') {
+    tools.push({
+      name: 'list_issues',
+      description: 'Return fake Linear issues for report tests.',
+      inputSchema: { type: 'object' }
+    });
+  }
+
+  return tools;
 }
 
 function getRequestedProtocolVersion(params: unknown): string {

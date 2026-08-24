@@ -14,6 +14,7 @@ Pi -> mmc -> MCP servers
 - Ping a server.
 - List and inspect MCP tools.
 - Call MCP tools with explicit JSON arguments.
+- Produce a Linear task report without changing generic MCP call behavior.
 - Print JSON output suitable for scripts and `jq`.
 
 ## Requirements
@@ -141,12 +142,14 @@ mmc tools <server>
 mmc tools <server> --names-only
 mmc tools <server> --summary
 mmc tool <server> <tool>
+mmc report <server> [list_issues-json]
 mmc call <server> <tool> '<json>'
 mmc call <server> <tool> --args-file <path>
 mmc call <server> <tool> --output-file result.json
 mmc call <server> <tool> --args-stdin
 mmc call <server> list_issues '<json>' --all-pages
 mmc --validate-args call <server> <tool> '<json>'
+mmc report linear --view all
 ```
 
 Global flags:
@@ -171,7 +174,7 @@ Global flags:
 }
 ```
 
-Error codes are stable identifiers. Current codes include `CONFIG_NOT_FOUND`, `CONFIG_READ_FAILED`, `CONFIG_INVALID`, `INVALID_ARGUMENTS`, `ARGUMENTS_READ_FAILED`, `CLI_USAGE`, `INVALID_TIMEOUT`, `INVALID_OUTPUT_OPTIONS`, `OUTPUT_SERIALIZATION_FAILED`, `OUTPUT_WRITE_FAILED`, `SAFETY_BLOCKED`, `SERVER_NOT_FOUND`, `TOOL_NOT_FOUND`, `MCP_TIMEOUT`, `MCP_CANCELLED`, `MCP_ERROR`, and `INTERNAL_ERROR`. Error messages are redacted for common credentials, tokens, passwords, and URL credentials. The default human-readable stderr output is unchanged.
+Error codes are stable identifiers. Current codes include `CONFIG_NOT_FOUND`, `CONFIG_READ_FAILED`, `CONFIG_INVALID`, `INVALID_ARGUMENTS`, `ARGUMENTS_READ_FAILED`, `CLI_USAGE`, `INVALID_TIMEOUT`, `INVALID_OUTPUT_OPTIONS`, `OUTPUT_SERIALIZATION_FAILED`, `OUTPUT_WRITE_FAILED`, `REPORT_INVALID_RESPONSE`, `SAFETY_BLOCKED`, `SERVER_NOT_FOUND`, `TOOL_NOT_FOUND`, `MCP_TIMEOUT`, `MCP_CANCELLED`, `MCP_ERROR`, and `INTERNAL_ERROR`. Error messages are redacted for common credentials, tokens, passwords, and URL credentials. The default human-readable stderr output is unchanged.
 
 `--validate-args` opts into preflight validation of `call` arguments against the selected tool's server-provided `inputSchema`. It performs `tools/list`, and only sends `tools/call` when validation succeeds. Validation failures are reported on stderr and the tool is not invoked.
 
@@ -219,6 +222,10 @@ Output shape:
 - `tools` prints the tool list returned by the server. `--names-only` prints only a JSON array of names; `--summary` prints names and descriptions without `inputSchema`.
 - `tool` prints the matching tool schema.
 - `call` prints the raw MCP tool result, or writes that complete result to `--output-file` without printing it to stdout.
+- `report` calls the configured server's read-only `list_issues` tool and prints a task report. The default `active` view excludes tasks marked archived; `--view all` includes every task returned by the tool. Both views include total/actionable/non-actionable counts and counts grouped by explicit status name.
+- `report` treats only the explicit status names `Done`, `Canceled`, and `Duplicate` as non-actionable. In particular, a task named `UAT` remains actionable even when its `statusType` is `completed`.
+- Archive metadata is preserved per task and summarized separately when the server returns `archived`, `isArchived`, or `archivedAt`. If the server omits archive metadata, the task remains in the active view and the report marks the archive state as unknown. The `all` view cannot include archived tasks that `list_issues` did not return.
+- The report layer is intentionally separate from generic `call`; existing calls remain raw pass-through calls. Its optional positional JSON is passed to `list_issues` (default `{}`).
 
 All output modes remain valid JSON. The default output is unchanged, and large responses are never silently truncated.
 
@@ -280,6 +287,7 @@ src/safety.ts     write-like tool call guard
 src/validation.ts JSON Schema tool-argument preflight validation
 src/mcp-client.ts MCP server lookup, stdio/HTTP/SSE transports, timeout, cleanup, and calls
 src/pagination.ts  safe Linear list_issues pagination and deterministic merging
+src/linear-report.ts Linear task actionability and active/all reporting
 ```
 
 ## Developer Handoff

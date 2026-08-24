@@ -95,6 +95,40 @@ test('CLI tool fails clearly when a tool is missing', async () => {
   assert.equal(result.stdout, '');
 });
 
+test('CLI report keeps UAT actionable and groups statuses', async () => {
+  const configPath = await writeFakeConfig({ MMC_FAKE_SERVER_LINEAR_REPORT: '1' });
+  const result = await runCliCaptured(['report', 'fake', '--config', configPath]);
+  const report = JSON.parse(result.stdout);
+
+  assert.equal(result.exitCode, undefined);
+  assert.equal(report.view, 'active');
+  assert.deepEqual(report.counts, {
+    total: 4,
+    actionable: 2,
+    nonActionable: 2,
+    byStatus: {
+      UAT: { total: 1, actionable: 1, nonActionable: 0 },
+      Done: { total: 1, actionable: 0, nonActionable: 1 },
+      Canceled: { total: 1, actionable: 0, nonActionable: 1 },
+      'In Progress': { total: 1, actionable: 1, nonActionable: 0 }
+    }
+  });
+  assert.deepEqual(report.archived, { known: true, count: 1, unknown: 0 });
+  assert.equal(report.tasks.find((task: { identifier: string }) => task.identifier === 'LIN-1').actionable, true);
+});
+
+test('CLI report all view includes archived tasks', async () => {
+  const configPath = await writeFakeConfig({ MMC_FAKE_SERVER_LINEAR_REPORT: '1' });
+  const result = await runCliCaptured(['report', 'fake', '--view', 'all', '--config', configPath]);
+  const report = JSON.parse(result.stdout);
+
+  assert.equal(result.exitCode, undefined);
+  assert.equal(report.view, 'all');
+  assert.equal(report.counts.total, 5);
+  assert.equal(report.counts.actionable, 2);
+  assert.equal(report.tasks.find((task: { identifier: string }) => task.identifier === 'LIN-4').archived, true);
+});
+
 test('CLI call invokes a stdio MCP tool', async () => {
   const configPath = await writeFakeConfig();
   const result = await runCliCaptured(['call', 'fake', 'echo', '{"message":"hello"}', '--config', configPath]);
