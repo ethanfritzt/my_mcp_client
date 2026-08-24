@@ -34,6 +34,9 @@ type ToolListOptions = {
 
 type ReportOptions = {
   view?: string;
+  allPages?: boolean;
+  outputFile?: string;
+  output?: string;
 };
 
 type Shutdown = {
@@ -124,6 +127,9 @@ export async function runCli(argv: string[]): Promise<void> {
     .argument('<server>', 'Configured Linear MCP server name')
     .argument('[json]', 'Optional JSON arguments for list_issues', '{}')
     .option('--view <view>', 'Report active tasks or all returned tasks (active|all)', 'active')
+    .option('--all-pages', 'Follow and merge all pages for Linear list_issues')
+    .option('--output-file <path>', 'Write the report as JSON to a file instead of stdout')
+    .option('--output <path>', 'Alias for --output-file')
     .action(async (server: string, json: string, reportOptions: ReportOptions) => {
       const options = program.opts<GlobalOptions>();
       const view = parseLinearReportView(reportOptions.view);
@@ -131,9 +137,16 @@ export async function runCli(argv: string[]): Promise<void> {
       assertSafeToolCall('list_issues', Boolean(options.allowWrite), server, config.safety);
       const result = await callTool(config, server, 'list_issues', parseToolArgs(json), {
         timeoutMs: parseTimeoutMs(options.timeoutMs),
-        signal: shutdown.signal
+        signal: shutdown.signal,
+        allPages: Boolean(reportOptions.allPages)
       });
-      printJson(buildLinearTaskReport(result, view));
+      const report = buildLinearTaskReport(result, view);
+      const outputFile = getOutputFile(reportOptions);
+      if (outputFile !== undefined) {
+        await writeJsonFile(outputFile, report, isCompactJson(options));
+      } else {
+        printJson(report, isCompactJson(options));
+      }
     });
 
   program

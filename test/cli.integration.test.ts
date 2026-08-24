@@ -129,6 +129,22 @@ test('CLI report all view includes archived tasks', async () => {
   assert.equal(report.tasks.find((task: { identifier: string }) => task.identifier === 'LIN-4').archived, true);
 });
 
+test('CLI report can follow all Linear issue pages', async () => {
+  const configPath = await writeFakeConfig({ MMC_FAKE_SERVER_ISSUES_PAGINATION: 'pages' });
+  const result = await runCliCaptured([
+    'report',
+    'fake',
+    '{}',
+    '--all-pages',
+    '--config',
+    configPath
+  ]);
+  const report = JSON.parse(result.stdout);
+
+  assert.equal(result.exitCode, undefined);
+  assert.equal(report.counts.total, 4);
+});
+
 test('CLI call invokes a stdio MCP tool', async () => {
   const configPath = await writeFakeConfig();
   const result = await runCliCaptured(['call', 'fake', 'echo', '{"message":"hello"}', '--config', configPath]);

@@ -143,6 +143,7 @@ mmc tools <server> --names-only
 mmc tools <server> --summary
 mmc tool <server> <tool>
 mmc report <server> [list_issues-json]
+mmc report <server> [list_issues-json] --all-pages
 mmc call <server> <tool> '<json>'
 mmc call <server> <tool> --args-file <path>
 mmc call <server> <tool> --output-file result.json
@@ -225,7 +226,7 @@ Output shape:
 - `report` calls the configured server's read-only `list_issues` tool and prints a task report. The default `active` view excludes tasks marked archived; `--view all` includes every task returned by the tool. Both views include total/actionable/non-actionable counts and counts grouped by explicit status name.
 - `report` treats only the explicit status names `Done`, `Canceled`, and `Duplicate` as non-actionable. In particular, a task named `UAT` remains actionable even when its `statusType` is `completed`.
 - Archive metadata is preserved per task and summarized separately when the server returns `archived`, `isArchived`, or `archivedAt`. If the server omits archive metadata, the task remains in the active view and the report marks the archive state as unknown. The `all` view cannot include archived tasks that `list_issues` did not return.
-- The report layer is intentionally separate from generic `call`; existing calls remain raw pass-through calls. Its optional positional JSON is passed to `list_issues` (default `{}`).
+- The report layer is intentionally separate from generic `call`; existing calls remain raw pass-through calls. Its optional positional JSON is passed to `list_issues` (default `{}`). It supports `--all-pages`, `--output-file`, and `--compact`.
 
 All output modes remain valid JSON. The default output is unchanged, and large responses are never silently truncated.
 
