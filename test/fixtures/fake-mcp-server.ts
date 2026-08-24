@@ -41,9 +41,27 @@ process.stdin.on('data', (chunk) => {
 });
 
 process.stdin.on('end', () => {
+  if (process.env.MMC_FAKE_SERVER_IGNORE_STDIN_END !== '1') {
+    shutdown();
+  }
+});
+if (process.env.MMC_FAKE_SERVER_IGNORE_STDIN_END === '1') {
+  setInterval(() => {}, 1_000);
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
+
+let shuttingDown = false;
+
+function shutdown(): void {
+  if (shuttingDown) {
+    return;
+  }
+
+  shuttingDown = true;
   writeLifecycleEvent('closed');
   process.exit(0);
-});
+}
 
 function handleLine(line: string): void {
   let message: JsonRpcRequest;

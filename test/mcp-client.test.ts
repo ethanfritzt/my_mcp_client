@@ -115,7 +115,7 @@ test('MCP client cancels and closes the stdio server after timeout', async () =>
     /MCP operation timed out after 50ms for server "fake"\./
   );
 
-  assert.match(await readFile(logPath, 'utf8'), /closed/);
+  await waitForLifecycleEvent(logPath, 'closed');
 });
 
 test('MCP client aborts active work and closes the stdio server', async () => {
@@ -130,7 +130,7 @@ test('MCP client aborts active work and closes the stdio server', async () => {
   setTimeout(() => controller.abort(), 50);
 
   await assert.rejects(operation, /MCP operation cancelled/);
-  assert.match(await readFile(logPath, 'utf8'), /closed/);
+  await waitForLifecycleEvent(logPath, 'closed');
 });
 
 test('MCP client closes the stdio server after success', async () => {
@@ -138,7 +138,26 @@ test('MCP client closes the stdio server after success', async () => {
 
   await pingServer(createFakeConfig({ MMC_FAKE_SERVER_LOG: logPath }), 'fake');
 
-  assert.match(await readFile(logPath, 'utf8'), /closed/);
+  await waitForLifecycleEvent(logPath, 'closed');
+});
+
+test('MCP client terminates a stdio server when graceful close stalls', async () => {
+  const logPath = await writeTempLogPath();
+
+  await assert.rejects(
+    pingServer(
+      createFakeConfig({
+        MMC_FAKE_SERVER_HANG_METHOD: 'ping',
+        MMC_FAKE_SERVER_IGNORE_STDIN_END: '1',
+        MMC_FAKE_SERVER_LOG: logPath
+      }),
+      'fake',
+      { timeoutMs: 50 }
+    ),
+    /MCP operation timed out after 50ms for server "fake"\./
+  );
+
+  await waitForLifecycleEvent(logPath, 'closed');
 });
 
 test('MCP client passes stdio cwd to the transport', async () => {
@@ -225,7 +244,7 @@ test('MCP client closes the stdio server after failure', async () => {
     /Unknown tool: missing_tool/
   );
 
-  assert.match(await readFile(logPath, 'utf8'), /closed/);
+  await waitForLifecycleEvent(logPath, 'closed');
 });
 
 function createFakeConfig(env?: Record<string, string>): MmcConfig {
@@ -319,6 +338,25 @@ function restoreEnvironmentVariable(name: string, value: string | undefined): vo
   } else {
     process.env[name] = value;
   }
+}
+
+async function waitForLifecycleEvent(logPath: string, event: string): Promise<void> {
+  const deadline = Date.now() + 2_000;
+
+  while (Date.now() < deadline) {
+    try {
+      const events = (await readFile(logPath, 'utf8')).split(/\r?\n/);
+      if (events.includes(event)) {
+        return;
+      }
+    } catch {
+      // The server may not have created the log before the first read.
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+
+  assert.fail(`Timed out waiting for fake MCP server lifecycle event: ${event}`);
 }
 
 async function writeTempLogPath(): Promise<string> {

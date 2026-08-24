@@ -173,24 +173,41 @@ async function withTimeout<T>(
 }
 
 async function closeClient(client: Client, transport?: Transport): Promise<void> {
-  let closed = false;
+  const stdioTransport = transport instanceof StdioClientTransport ? transport : undefined;
+  // StdioClientTransport clears its pid as soon as close() starts, so capture it
+  // before asking the SDK to shut down.
+  const pid = stdioTransport?.pid ?? null;
+  const processClosed = stdioTransport ? observeTransportClose(stdioTransport) : undefined;
   const closePromise = Promise.resolve()
     .then(() => client.close())
-    .then(() => {
-      closed = true;
-    }, () => {
+    .catch(() => {
       // Cleanup is best-effort, but a failed close still gets the child fallback below.
     });
 
   await Promise.race([closePromise, delay(CLEANUP_TIMEOUT_MS)]);
 
-  if (!closed && transport instanceof StdioClientTransport) {
-    await terminateStdioProcess(transport.pid);
+  // The transport's close() has its own timeout and can resolve while the
+  // child is still running. Check the captured process in either case.
+  if (pid !== null && isProcessAlive(pid)) {
+    await terminateStdioProcess(pid, processClosed);
   }
 }
 
-async function terminateStdioProcess(pid: number | null): Promise<void> {
-  if (pid === null || !isProcessAlive(pid)) {
+function observeTransportClose(transport: StdioClientTransport): Promise<void> {
+  return new Promise((resolve) => {
+    const onclose = transport.onclose;
+    transport.onclose = () => {
+      try {
+        onclose?.();
+      } finally {
+        resolve();
+      }
+    };
+  });
+}
+
+async function terminateStdioProcess(pid: number, processClosed?: Promise<void>): Promise<void> {
+  if (!isProcessAlive(pid)) {
     return;
   }
 
@@ -200,14 +217,45 @@ async function terminateStdioProcess(pid: number | null): Promise<void> {
     return;
   }
 
-  await delay(CHILD_TERM_GRACE_MS);
-  if (isProcessAlive(pid)) {
-    try {
-      process.kill(pid, 'SIGKILL');
-    } catch {
-      // The process may have exited between the liveness check and kill.
-    }
+  if (await waitForProcessShutdown(pid, processClosed, CHILD_TERM_GRACE_MS)) {
+    return;
   }
+
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {
+    // The process may have exited between the liveness check and kill.
+  }
+
+  await waitForProcessShutdown(pid, processClosed, CLEANUP_TIMEOUT_MS);
+}
+
+async function waitForProcessShutdown(
+  pid: number,
+  processClosed: Promise<void> | undefined,
+  timeoutMs: number
+): Promise<boolean> {
+  const processExit = waitForProcessExit(pid, timeoutMs);
+  if (!processClosed) {
+    return processExit;
+  }
+
+  return Promise.race([processClosed.then(() => true), processExit]);
+}
+
+async function waitForProcessExit(pid: number, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+
+  while (isProcessAlive(pid)) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      return false;
+    }
+
+    await delay(Math.min(10, remaining));
+  }
+
+  return true;
 }
 
 function isProcessAlive(pid: number): boolean {
