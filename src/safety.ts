@@ -1,4 +1,5 @@
 import type { ToolCallSafetyConfig } from './config.js';
+import { MmcError } from './errors.js';
 
 const likelyDestructiveWords = new Set([
   'archive',
@@ -37,11 +38,11 @@ export function assertSafeToolCall(
   }
 
   if (safety.mode === 'allowlist') {
-    throw new Error(`Refusing tool "${qualifiedName}" because it is not in the configured safety allowlist.`);
+    throw new MmcError('SAFETY_BLOCKED', `Refusing tool "${qualifiedName}" because it is not in the configured safety allowlist.`);
   }
 
   if (isLikelyDestructiveToolName(toolName)) {
-    throw new Error(`Refusing likely destructive tool "${toolName}". Re-run with --allow-write to confirm.`);
+    throw new MmcError('SAFETY_BLOCKED', `Refusing likely destructive tool "${toolName}". Re-run with --allow-write to confirm.`);
   }
 }
 

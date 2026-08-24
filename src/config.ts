@@ -1,6 +1,7 @@
 import { access, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { MmcError } from './errors.js';
 
 export type StdioServerConfig = {
   transport?: 'stdio';
@@ -42,14 +43,21 @@ export function getServerTransport(server: ServerConfig): ServerTransport {
 
 export async function loadConfig(explicitPath?: string): Promise<MmcConfig> {
   const path = explicitPath ? resolve(explicitPath) : await findConfig();
-  const raw = await readFile(path, 'utf8');
+  let raw: string;
+
+  try {
+    raw = await readFile(path, 'utf8');
+  } catch (error) {
+    const code = isNodeErrorWithCode(error, 'ENOENT') ? 'CONFIG_NOT_FOUND' : 'CONFIG_READ_FAILED';
+    throw new MmcError(code, error instanceof Error ? error.message : String(error), { cause: error });
+  }
   let parsed: unknown;
 
   try {
     parsed = JSON.parse(raw) as unknown;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`Invalid MCP config: ${path}. Expected valid JSON: ${message}`);
+    throw new MmcError('CONFIG_INVALID', `Invalid MCP config: ${path}. Expected valid JSON: ${message}`, { cause: error });
   }
 
   assertConfig(parsed, path);
@@ -69,7 +77,7 @@ async function findConfig(): Promise<string> {
     }
   }
 
-  throw new Error('No config found. Use --config, ./server_config.json, or ~/.config/my_mcp_client/server_config.json.');
+  throw new MmcError('CONFIG_NOT_FOUND', 'No config found. Use --config, ./server_config.json, or ~/.config/my_mcp_client/server_config.json.');
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -83,12 +91,12 @@ async function exists(path: string): Promise<boolean> {
 
 function assertConfig(value: unknown, path: string): asserts value is MmcConfig {
   if (!value || typeof value !== 'object') {
-    throw new Error(`Invalid MCP config: ${path}. Expected a JSON object.`);
+    throw new MmcError('CONFIG_INVALID', `Invalid MCP config: ${path}. Expected a JSON object.`);
   }
 
   const candidate = value as Partial<MmcConfig>;
   if (!candidate.mcpServers || typeof candidate.mcpServers !== 'object' || Array.isArray(candidate.mcpServers)) {
-    throw new Error(`Invalid MCP config: ${path}. Expected "mcpServers" to be an object.`);
+    throw new MmcError('CONFIG_INVALID', `Invalid MCP config: ${path}. Expected "mcpServers" to be an object.`);
   }
 
   if (candidate.safety !== undefined) {
@@ -102,16 +110,16 @@ function assertConfig(value: unknown, path: string): asserts value is MmcConfig 
 
 function assertSafetyConfig(value: unknown, path: string): asserts value is ToolCallSafetyConfig {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error(`Invalid MCP config: ${path}. "safety" must be an object.`);
+    throw new MmcError('CONFIG_INVALID', `Invalid MCP config: ${path}. "safety" must be an object.`);
   }
 
   const safety = value as Record<string, unknown>;
   if (safety.mode !== undefined && safety.mode !== 'heuristic' && safety.mode !== 'allowlist') {
-    throw new Error(`Invalid MCP config: ${path}. "safety.mode" must be "heuristic" or "allowlist".`);
+    throw new MmcError('CONFIG_INVALID', `Invalid MCP config: ${path}. "safety.mode" must be "heuristic" or "allowlist".`);
   }
 
   if (safety.allow !== undefined && !isStringArray(safety.allow)) {
-    throw new Error(`Invalid MCP config: ${path}. "safety.allow" must be an array of strings.`);
+    throw new MmcError('CONFIG_INVALID', `Invalid MCP config: ${path}. "safety.allow" must be an array of strings.`);
   }
 }
 
@@ -119,38 +127,38 @@ function assertServerConfig(value: unknown, path: string, name: string): asserts
   const prefix = `Invalid MCP config: ${path}. Server "${name}"`;
 
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error(`${prefix} must be an object.`);
+    throw new MmcError('CONFIG_INVALID', `${prefix} must be an object.`);
   }
 
   const server = value as Record<string, unknown>;
   const transport = server.transport ?? 'stdio';
 
   if (transport !== 'stdio' && transport !== 'http' && transport !== 'sse') {
-    throw new Error(`${prefix} "transport" must be one of "stdio", "http", or "sse".`);
+    throw new MmcError('CONFIG_INVALID', `${prefix} "transport" must be one of "stdio", "http", or "sse".`);
   }
 
   if (transport === 'stdio') {
     if (typeof server.command !== 'string' || server.command.trim().length === 0) {
-      throw new Error(`${prefix} must include a non-empty string "command".`);
+      throw new MmcError('CONFIG_INVALID', `${prefix} must include a non-empty string "command".`);
     }
 
     if (server.args !== undefined && !isStringArray(server.args)) {
-      throw new Error(`${prefix} "args" must be an array of strings.`);
+      throw new MmcError('CONFIG_INVALID', `${prefix} "args" must be an array of strings.`);
     }
 
     if (server.cwd !== undefined && (typeof server.cwd !== 'string' || server.cwd.trim().length === 0)) {
-      throw new Error(`${prefix} "cwd" must be a non-empty string.`);
+      throw new MmcError('CONFIG_INVALID', `${prefix} "cwd" must be a non-empty string.`);
     }
 
     if (server.env !== undefined && !isStringRecord(server.env)) {
-      throw new Error(`${prefix} "env" must be an object with string values.`);
+      throw new MmcError('CONFIG_INVALID', `${prefix} "env" must be an object with string values.`);
     }
 
     return;
   }
 
   if (typeof server.url !== 'string' || server.url.trim().length === 0) {
-    throw new Error(`${prefix} must include a non-empty string "url".`);
+    throw new MmcError('CONFIG_INVALID', `${prefix} must include a non-empty string "url".`);
   }
 
   let url: URL;
@@ -158,16 +166,20 @@ function assertServerConfig(value: unknown, path: string, name: string): asserts
   try {
     url = new URL(server.url);
   } catch {
-    throw new Error(`${prefix} "url" must be a valid URL using http: or https:.`);
+    throw new MmcError('CONFIG_INVALID', `${prefix} "url" must be a valid URL using http: or https:.`);
   }
 
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new Error(`${prefix} "url" must use the http: or https: protocol.`);
+    throw new MmcError('CONFIG_INVALID', `${prefix} "url" must use the http: or https: protocol.`);
   }
 
   if (server.headers !== undefined && !isStringRecord(server.headers)) {
-    throw new Error(`${prefix} "headers" must be an object with string values.`);
+    throw new MmcError('CONFIG_INVALID', `${prefix} "headers" must be an object with string values.`);
   }
+}
+
+function isNodeErrorWithCode(error: unknown, code: string): boolean {
+  return Boolean(error && typeof error === 'object' && 'code' in error && error.code === code);
 }
 
 function isStringArray(value: unknown): value is string[] {

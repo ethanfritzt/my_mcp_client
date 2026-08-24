@@ -150,6 +150,21 @@ Global flags:
 --config <path>
 --timeout-ms <ms>
 --allow-write
+--json-errors
+```
+
+`--json-errors` is opt-in. On failure, it writes this shape to stderr and keeps stdout empty:
+
+```json
+{
+  "error": {
+    "code": "INVALID_TIMEOUT",
+    "message": "--timeout-ms must be a positive integer."
+  }
+}
+```
+
+Error codes are stable identifiers. Current codes include `CONFIG_NOT_FOUND`, `CONFIG_READ_FAILED`, `CONFIG_INVALID`, `INVALID_ARGUMENTS`, `ARGUMENTS_READ_FAILED`, `CLI_USAGE`, `INVALID_TIMEOUT`, `SAFETY_BLOCKED`, `SERVER_NOT_FOUND`, `TOOL_NOT_FOUND`, `MCP_TIMEOUT`, `MCP_CANCELLED`, `MCP_ERROR`, and `INTERNAL_ERROR`. Error messages are redacted for common credentials, tokens, passwords, and URL credentials. The default human-readable stderr output is unchanged.
 
 `call` argument options:
 
@@ -219,6 +234,10 @@ mmc --allow-write call linear delete_issue '{"id":"LIN-123"}'
 Tool arguments can be supplied as inline JSON, from a file, or from stdin. Exactly one source is required. File and stdin input must contain a JSON object, just like inline input.
 
 The value must be a positive integer.
+
+## Cancellation and signals
+
+`SIGINT` and `SIGTERM` cancel the active MCP operation. The client aborts the request, closes the transport, and terminates a local stdio child if cleanup does not finish promptly. The process exits with `130` for `SIGINT` and `143` for `SIGTERM`; cancellation errors use the `MCP_CANCELLED` JSON error code.
 
 ## Architecture
 

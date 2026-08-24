@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { Command } from 'commander';
 import { getServerTransport, loadConfig } from './config.js';
+import { asMmcError, errorMessage, MmcError } from './errors.js';
 import { callTool, DEFAULT_TIMEOUT_MS, listTools, pingServer } from './mcp-client.js';
 import { assertSafeToolCall } from './safety.js';
 
@@ -8,6 +9,7 @@ type GlobalOptions = {
   config?: string;
   allowWrite?: boolean;
   timeoutMs?: string;
+  jsonErrors?: boolean;
 };
 
 type ToolArgsOptions = {
@@ -15,15 +17,27 @@ type ToolArgsOptions = {
   argsStdin?: boolean;
 };
 
+type Shutdown = {
+  signal: AbortSignal;
+  received?: NodeJS.Signals;
+  dispose: () => void;
+};
+
 export async function runCli(argv: string[]): Promise<void> {
   const program = new Command();
+  const shutdown = installSignalHandlers();
 
   program
     .name('mmc')
     .description('A small shell-first MCP client for deterministic tool discovery and invocation.')
     .option('--config <path>', 'Path to an MCP server_config.json file')
     .option('--allow-write', 'Allow likely destructive tool calls')
-    .option('--timeout-ms <ms>', 'MCP operation timeout in milliseconds', String(DEFAULT_TIMEOUT_MS));
+    .option('--timeout-ms <ms>', 'MCP operation timeout in milliseconds', String(DEFAULT_TIMEOUT_MS))
+    .option('--json-errors', 'Print failures as machine-readable JSON on stderr');
+  program.exitOverride();
+  // Commander otherwise writes parser failures before the catch block, which would
+  // make --json-errors produce a mixed human/JSON stderr stream.
+  program.configureOutput({ writeErr: () => {} });
 
   program
     .command('servers')
@@ -45,7 +59,7 @@ export async function runCli(argv: string[]): Promise<void> {
     .action(async (server: string) => {
       const options = program.opts<GlobalOptions>();
       const config = await loadConfig(options.config);
-      await pingServer(config, server, { timeoutMs: parseTimeoutMs(options.timeoutMs) });
+      await pingServer(config, server, { timeoutMs: parseTimeoutMs(options.timeoutMs), signal: shutdown.signal });
       printJson({ ok: true, server });
     });
 
@@ -56,7 +70,7 @@ export async function runCli(argv: string[]): Promise<void> {
     .action(async (server: string) => {
       const options = program.opts<GlobalOptions>();
       const config = await loadConfig(options.config);
-      const tools = await listTools(config, server, { timeoutMs: parseTimeoutMs(options.timeoutMs) });
+      const tools = await listTools(config, server, { timeoutMs: parseTimeoutMs(options.timeoutMs), signal: shutdown.signal });
       printJson(tools);
     });
 
@@ -68,11 +82,11 @@ export async function runCli(argv: string[]): Promise<void> {
     .action(async (server: string, tool: string) => {
       const options = program.opts<GlobalOptions>();
       const config = await loadConfig(options.config);
-      const tools = await listTools(config, server, { timeoutMs: parseTimeoutMs(options.timeoutMs) });
+      const tools = await listTools(config, server, { timeoutMs: parseTimeoutMs(options.timeoutMs), signal: shutdown.signal });
       const match = tools.find((candidate) => candidate.name === tool);
 
       if (!match) {
-        throw new Error(`Tool not found: ${tool}`);
+        throw new MmcError('TOOL_NOT_FOUND', `Tool not found: ${tool}`);
       }
 
       printJson(match);
@@ -90,24 +104,42 @@ export async function runCli(argv: string[]): Promise<void> {
       server: string,
       tool: string,
       json: string | undefined,
-      argsOptions: ToolArgsOptions,
-      _command: Command
+      argsOptions: ToolArgsOptions
     ) => {
       const options = program.opts<GlobalOptions>();
       const config = await loadConfig(options.config);
       assertSafeToolCall(tool, Boolean(options.allowWrite), server, config.safety);
 
       const args = await readToolArgs(json, argsOptions);
-      const result = await callTool(config, server, tool, args, { timeoutMs: parseTimeoutMs(options.timeoutMs) });
+      const result = await callTool(config, server, tool, args, {
+        timeoutMs: parseTimeoutMs(options.timeoutMs),
+        signal: shutdown.signal
+      });
       printJson(result);
     });
 
   try {
     await program.parseAsync(argv);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    console.error(message);
-    process.exitCode = 1;
+    if (isSuccessfulCommanderExit(error)) {
+      return;
+    }
+
+    const normalized = asMmcError(error);
+    const options = program.opts<GlobalOptions>();
+    const message = errorMessage(normalized);
+
+    if (options.jsonErrors) {
+      console.error(JSON.stringify({ error: { code: normalized.code, message } }));
+    } else {
+      console.error(message);
+    }
+
+    process.exitCode = normalized.code === 'MCP_CANCELLED' && shutdown.received
+      ? signalExitCode(shutdown.received)
+      : 1;
+  } finally {
+    shutdown.dispose();
   }
 }
 
@@ -119,14 +151,21 @@ export async function readToolArgs(
   const sources = Number(json !== undefined) + Number(options.argsFile !== undefined) + Number(Boolean(options.argsStdin));
 
   if (sources !== 1) {
-    throw new Error('Provide exactly one tool argument source: inline JSON, --args-file, or --args-stdin.');
+    throw new MmcError('INVALID_ARGUMENTS', 'Provide exactly one tool argument source: inline JSON, --args-file, or --args-stdin.');
   }
 
-  const value = options.argsFile !== undefined
-    ? await readFile(options.argsFile, 'utf8')
-    : options.argsStdin
-      ? await readStdin(input)
-      : json as string;
+  let value: string;
+  if (options.argsFile !== undefined) {
+    try {
+      value = await readFile(options.argsFile, 'utf8');
+    } catch (error) {
+      throw new MmcError('ARGUMENTS_READ_FAILED', errorMessage(error), { cause: error });
+    }
+  } else if (options.argsStdin) {
+    value = await readStdin(input);
+  } else {
+    value = json as string;
+  }
 
   return parseToolArgs(value);
 }
@@ -137,12 +176,11 @@ export function parseToolArgs(value: string): Record<string, unknown> {
   try {
     parsed = JSON.parse(value) as unknown;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`Tool arguments must be valid JSON: ${message}`);
+    throw new MmcError('INVALID_ARGUMENTS', `Tool arguments must be valid JSON: ${errorMessage(error)}`, { cause: error });
   }
 
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('Tool arguments must be a JSON object.');
+    throw new MmcError('INVALID_ARGUMENTS', 'Tool arguments must be a JSON object.');
   }
 
   return parsed as Record<string, unknown>;
@@ -150,12 +188,12 @@ export function parseToolArgs(value: string): Record<string, unknown> {
 
 export function parseTimeoutMs(value = String(DEFAULT_TIMEOUT_MS)): number {
   if (!/^\d+$/.test(value)) {
-    throw new Error('--timeout-ms must be a positive integer.');
+    throw new MmcError('INVALID_TIMEOUT', '--timeout-ms must be a positive integer.');
   }
 
   const timeoutMs = Number(value);
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
-    throw new Error('--timeout-ms must be a positive integer.');
+    throw new MmcError('INVALID_TIMEOUT', '--timeout-ms must be a positive integer.');
   }
 
   return timeoutMs;
@@ -173,4 +211,42 @@ async function readStdin(input: AsyncIterable<Uint8Array | string>): Promise<str
 
 function printJson(value: unknown): void {
   console.log(JSON.stringify(value, null, 2));
+}
+
+function installSignalHandlers(): Shutdown {
+  const controller = new AbortController();
+  let received: NodeJS.Signals | undefined;
+  const onSignal = (signal: NodeJS.Signals) => {
+    received = signal;
+    controller.abort(new MmcError('MCP_CANCELLED', `MCP operation cancelled by ${signal}.`));
+  };
+  const onSigint = () => onSignal('SIGINT');
+  const onSigterm = () => onSignal('SIGTERM');
+
+  process.once('SIGINT', onSigint);
+  process.once('SIGTERM', onSigterm);
+
+  return {
+    signal: controller.signal,
+    get received() {
+      return received;
+    },
+    dispose: () => {
+      process.removeListener('SIGINT', onSigint);
+      process.removeListener('SIGTERM', onSigterm);
+    }
+  };
+}
+
+function isSuccessfulCommanderExit(error: unknown): boolean {
+  return Boolean(
+    error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      (error.code === 'commander.helpDisplayed' || error.code === 'commander.version')
+  );
+}
+
+function signalExitCode(signal: NodeJS.Signals): number {
+  return signal === 'SIGINT' ? 130 : 143;
 }

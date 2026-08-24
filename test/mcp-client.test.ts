@@ -118,6 +118,21 @@ test('MCP client cancels and closes the stdio server after timeout', async () =>
   assert.match(await readFile(logPath, 'utf8'), /closed/);
 });
 
+test('MCP client aborts active work and closes the stdio server', async () => {
+  const logPath = await writeTempLogPath();
+  const controller = new AbortController();
+  const operation = pingServer(
+    createFakeConfig({ MMC_FAKE_SERVER_HANG_METHOD: 'ping', MMC_FAKE_SERVER_LOG: logPath }),
+    'fake',
+    { timeoutMs: 5_000, signal: controller.signal }
+  );
+
+  setTimeout(() => controller.abort(), 50);
+
+  await assert.rejects(operation, /MCP operation cancelled/);
+  assert.match(await readFile(logPath, 'utf8'), /closed/);
+});
+
 test('MCP client closes the stdio server after success', async () => {
   const logPath = await writeTempLogPath();
 

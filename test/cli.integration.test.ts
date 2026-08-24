@@ -151,7 +151,44 @@ test('CLI invalid timeout value fails before connecting to MCP', async () => {
   assert.equal(result.stdout, '');
 });
 
-async function runCliCaptured(args: string[]): Promise<CliResult> {
+test('CLI emits stable JSON errors when requested', async () => {
+  const configPath = await writeFakeConfig();
+  const result = await runCliCaptured(['--json-errors', '--timeout-ms', '0', 'tools', 'fake', '--config', configPath]);
+
+  assert.equal(result.exitCode, 1);
+  assert.deepEqual(JSON.parse(result.stderr), {
+    error: {
+      code: 'INVALID_TIMEOUT',
+      message: '--timeout-ms must be a positive integer.'
+    }
+  });
+  assert.equal(result.stdout, '');
+});
+
+test('CLI formats parser failures as JSON when requested', async () => {
+  const result = await runCliCaptured(['--json-errors', 'not-a-command']);
+
+  assert.equal(result.exitCode, 1);
+  assert.deepEqual(JSON.parse(result.stderr).error.code, 'CLI_USAGE');
+  assert.equal(result.stdout, '');
+});
+
+test('CLI handles SIGINT by cancelling MCP work and cleaning up', async () => {
+  const configPath = await writeFakeConfig({ MMC_FAKE_SERVER_HANG_METHOD: 'tools/list' });
+  const result = await runCliCaptured(
+    ['--json-errors', '--timeout-ms', '5000', 'tools', 'fake', '--config', configPath],
+    { signal: 'SIGINT', delayMs: 50 }
+  );
+
+  assert.equal(result.exitCode, 130);
+  assert.deepEqual(JSON.parse(result.stderr).error.code, 'MCP_CANCELLED');
+  assert.equal(result.stdout, '');
+});
+
+async function runCliCaptured(
+  args: string[],
+  signalOptions?: { signal: NodeJS.Signals; delayMs: number }
+): Promise<CliResult> {
   const stdout: string[] = [];
   const stderr: string[] = [];
   const originalLog = console.log;
@@ -166,6 +203,10 @@ async function runCliCaptured(args: string[]): Promise<CliResult> {
     stderr.push(String(value));
   };
 
+  const signalTimer = signalOptions
+    ? setTimeout(() => process.emit(signalOptions.signal), signalOptions.delayMs)
+    : undefined;
+
   try {
     await runCli(['node', 'mmc', ...args]);
 
@@ -175,6 +216,9 @@ async function runCliCaptured(args: string[]): Promise<CliResult> {
       exitCode: process.exitCode
     };
   } finally {
+    if (signalTimer) {
+      clearTimeout(signalTimer);
+    }
     console.log = originalLog;
     console.error = originalError;
     process.exitCode = originalExitCode;
