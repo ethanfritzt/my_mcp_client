@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -70,6 +70,57 @@ test('CLI call invokes a stdio MCP tool', async () => {
     content: [{ type: 'text', text: 'hello' }],
     structuredContent: { echoed: 'hello' }
   });
+});
+
+test('CLI validates arguments when explicitly enabled', async () => {
+  const configPath = await writeFakeConfig();
+  const result = await runCliCaptured([
+    '--validate-args',
+    'call',
+    'fake',
+    'echo',
+    '{"message":"hello"}',
+    '--config',
+    configPath
+  ]);
+
+  assert.equal(result.exitCode, undefined);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    content: [{ type: 'text', text: 'hello' }],
+    structuredContent: { echoed: 'hello' }
+  });
+});
+
+test('CLI rejects invalid tool arguments before tools/call when validation is enabled', async () => {
+  const logDirectory = await mkdtemp(join(tmpdir(), 'mmc-validation-test-'));
+  const logPath = join(logDirectory, 'lifecycle.log');
+  after(async () => {
+    await rm(logDirectory, { force: true, recursive: true });
+  });
+
+  const configPath = await writeFakeConfig({ MMC_FAKE_SERVER_LOG: logPath });
+  const result = await runCliCaptured([
+    '--validate-args',
+    'call',
+    'fake',
+    'echo',
+    '{"message":42}',
+    '--config',
+    configPath
+  ]);
+
+  assert.equal(result.exitCode, 1);
+  assert.match(result.stderr, /Tool arguments failed validation for "echo": \/message must be string/);
+  assert.equal(result.stdout, '');
+  assert.doesNotMatch(await readFile(logPath, 'utf8'), /call:echo/);
+});
+
+test('CLI preserves unvalidated tool arguments by default', async () => {
+  const configPath = await writeFakeConfig();
+  const result = await runCliCaptured(['call', 'fake', 'echo', '{"message":42}', '--config', configPath]);
+
+  assert.equal(result.exitCode, undefined);
+  assert.equal(JSON.parse(result.stdout).structuredContent.echoed, 42);
 });
 
 test('CLI invalid config path exits with failure', async () => {

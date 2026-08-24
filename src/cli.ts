@@ -4,10 +4,12 @@ import { getServerTransport, loadConfig } from './config.js';
 import { asMmcError, errorMessage, MmcError } from './errors.js';
 import { callTool, DEFAULT_TIMEOUT_MS, listTools, pingServer } from './mcp-client.js';
 import { assertSafeToolCall } from './safety.js';
+import { validateToolArgs } from './validation.js';
 
 type GlobalOptions = {
   config?: string;
   allowWrite?: boolean;
+  validateArgs?: boolean;
   timeoutMs?: string;
   jsonErrors?: boolean;
 };
@@ -32,6 +34,7 @@ export async function runCli(argv: string[]): Promise<void> {
     .description('A small shell-first MCP client for deterministic tool discovery and invocation.')
     .option('--config <path>', 'Path to an MCP server_config.json file')
     .option('--allow-write', 'Allow likely destructive tool calls')
+    .option('--validate-args', 'Validate tool arguments against the server-provided JSON Schema before calling')
     .option('--timeout-ms <ms>', 'MCP operation timeout in milliseconds', String(DEFAULT_TIMEOUT_MS))
     .option('--json-errors', 'Print failures as machine-readable JSON on stderr');
   program.exitOverride();
@@ -111,6 +114,20 @@ export async function runCli(argv: string[]): Promise<void> {
       assertSafeToolCall(tool, Boolean(options.allowWrite), server, config.safety);
 
       const args = await readToolArgs(json, argsOptions);
+      if (options.validateArgs) {
+        const tools = await listTools(config, server, {
+          timeoutMs: parseTimeoutMs(options.timeoutMs),
+          signal: shutdown.signal
+        });
+        const selectedTool = tools.find((candidate) => candidate.name === tool);
+
+        if (!selectedTool) {
+          throw new MmcError('TOOL_NOT_FOUND', `Tool not found: ${tool}`);
+        }
+
+        validateToolArgs(tool, args, selectedTool.inputSchema);
+      }
+
       const result = await callTool(config, server, tool, args, {
         timeoutMs: parseTimeoutMs(options.timeoutMs),
         signal: shutdown.signal

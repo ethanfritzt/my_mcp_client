@@ -101,6 +101,7 @@ function handleToolCall(id: string | number, params: unknown): void {
   }
 
   const name = String(params.name);
+  writeLifecycleEvent(`call:${name}`);
   const args = 'arguments' in params && params.arguments && typeof params.arguments === 'object'
     ? (params.arguments as Record<string, unknown>)
     : {};
@@ -177,7 +178,8 @@ function getTools(): unknown[] {
       description: 'Echo a message.',
       inputSchema: {
         type: 'object',
-        properties: { message: { type: 'string' } }
+        properties: { message: { type: 'string' } },
+        required: ['message']
       }
     },
     {
@@ -185,7 +187,9 @@ function getTools(): unknown[] {
       description: 'Add two numbers.',
       inputSchema: {
         type: 'object',
-        properties: { a: { type: 'number' }, b: { type: 'number' } }
+        properties: { a: { type: 'number' }, b: { type: 'number' } },
+        required: ['a', 'b'],
+        additionalProperties: false
       }
     },
     {

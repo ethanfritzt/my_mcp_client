@@ -142,6 +142,7 @@ mmc tool <server> <tool>
 mmc call <server> <tool> '<json>'
 mmc call <server> <tool> --args-file <path>
 mmc call <server> <tool> --args-stdin
+mmc --validate-args call <server> <tool> '<json>'
 ```
 
 Global flags:
@@ -150,6 +151,7 @@ Global flags:
 --config <path>
 --timeout-ms <ms>
 --allow-write
+--validate-args
 --json-errors
 ```
 
@@ -165,6 +167,8 @@ Global flags:
 ```
 
 Error codes are stable identifiers. Current codes include `CONFIG_NOT_FOUND`, `CONFIG_READ_FAILED`, `CONFIG_INVALID`, `INVALID_ARGUMENTS`, `ARGUMENTS_READ_FAILED`, `CLI_USAGE`, `INVALID_TIMEOUT`, `SAFETY_BLOCKED`, `SERVER_NOT_FOUND`, `TOOL_NOT_FOUND`, `MCP_TIMEOUT`, `MCP_CANCELLED`, `MCP_ERROR`, and `INTERNAL_ERROR`. Error messages are redacted for common credentials, tokens, passwords, and URL credentials. The default human-readable stderr output is unchanged.
+
+`--validate-args` opts into preflight validation of `call` arguments against the selected tool's server-provided `inputSchema`. It performs `tools/list`, and only sends `tools/call` when validation succeeds. Validation failures are reported on stderr and the tool is not invoked.
 
 `call` argument options:
 
@@ -233,6 +237,8 @@ mmc --allow-write call linear delete_issue '{"id":"LIN-123"}'
 
 Tool arguments can be supplied as inline JSON, from a file, or from stdin. Exactly one source is required. File and stdin input must contain a JSON object, just like inline input.
 
+`--validate-args` is disabled by default, preserving the existing pass-through behavior. When enabled, `mmc` validates against the tool's JSON Schema using Ajv's draft-07 dialect with all errors reported. Common object, array, scalar, enum, composition, and reference keywords are supported by Ajv; unsupported or invalid schemas fail closed with a clear error. Format validation is not enabled by default.
+
 The value must be a positive integer.
 
 ## Cancellation and signals
@@ -246,6 +252,7 @@ src/index.ts      executable entrypoint
 src/cli.ts        command parsing, JSON input parsing, JSON output
 src/config.ts     config discovery and validation
 src/safety.ts     write-like tool call guard
+src/validation.ts JSON Schema tool-argument preflight validation
 src/mcp-client.ts MCP server lookup, stdio/HTTP/SSE transports, timeout, cleanup
 ```
 

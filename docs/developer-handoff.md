@@ -7,6 +7,7 @@
 - Config loading, validation, timeout handling, signal cancellation, and cleanup are wired.
 - Tool calls are blocked by default when the tool name looks destructive.
 - Human-readable errors remain the default; `--json-errors` emits stable, redacted error objects on stderr.
+- Optional `--validate-args` preflights tool arguments against the selected tool's JSON Schema.
 
 ## Key Files
 
@@ -29,6 +30,7 @@
 - Stdio servers may set `cwd`; it is passed to the MCP transport as the child process working directory.
 - Remote HTTP/SSE URLs are limited to `http:` and `https:`. Header values support `${ENV_VAR}` references, resolved from the client process environment when connecting.
 - Missing remote header variables produce errors containing only the variable/header/server identifiers, never credential values.
+- `--validate-args` is opt-in and performs an additional `tools/list` before `tools/call`; invalid arguments fail without invoking the tool.
 
 ## Extension Points
 
@@ -36,11 +38,14 @@
 - Add config fields in `src/config.ts` and document them in `README.md`.
 - Add stable error codes in `src/errors.ts` when introducing new user-visible failure classes.
 - Adjust safety heuristics in `src/safety.ts` if the tool naming pattern changes.
+- Extend JSON Schema validation behavior in `src/validation.ts` if the supported schema dialect or formats change.
 - Extend transport handling in `src/mcp-client.ts` if additional MCP transports are added later.
 
 ## Known Limitations
 
 - JSON config only.
 - Safety is based on tool name heuristics, not tool schema introspection.
+- Argument validation is opt-in, uses Ajv's draft-07 dialect, and does not enable format validators by default. Invalid or unsupported schemas fail closed when validation is requested.
+- Validation requires an additional `tools/list` request and uses the schema returned by that request; schemas can change between invocations.
 - Timeout and cleanup are operation-level, not per-RPC-stage.
 - Redaction covers common credential formats; applications should still avoid putting secrets in server error messages.
