@@ -61,8 +61,36 @@ async function withMcpClient<T>(
             await client.ping({ signal });
           },
           listTools: async () => {
-            const result = await client.listTools(undefined, { signal });
-            return result.tools;
+            const tools: MmcTool[] = [];
+            const seenCursors = new Set<string>();
+            let cursor: string | undefined;
+
+            while (true) {
+              const result = await client.request(
+                {
+                  method: 'tools/list',
+                  params: cursor === undefined ? undefined : { cursor }
+                },
+                { signal }
+              );
+              tools.push(...result.tools);
+
+              const nextCursor = result.nextCursor;
+              if (nextCursor === undefined) {
+                return tools;
+              }
+
+              if (typeof nextCursor !== 'string' || nextCursor.length === 0) {
+                throw new Error('MCP tools/list returned an invalid pagination cursor.');
+              }
+
+              if (seenCursors.has(nextCursor)) {
+                throw new Error(`MCP tools/list returned a repeated pagination cursor: ${nextCursor}`);
+              }
+
+              seenCursors.add(nextCursor);
+              cursor = nextCursor;
+            }
           },
           callTool: async (toolName, args) => client.callTool({ name: toolName, arguments: args }, { signal })
         });

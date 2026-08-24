@@ -94,11 +94,10 @@ export async function runCli(argv: string[]): Promise<void> {
       _command: Command
     ) => {
       const options = program.opts<GlobalOptions>();
-      assertSafeToolCall(tool, Boolean(options.allowWrite));
-
-      const args = await readToolArgs(json, argsOptions);
       const config = await loadConfig(options.config);
       assertSafeToolCall(tool, Boolean(options.allowWrite), server, config.safety);
+
+      const args = await readToolArgs(json, argsOptions);
       const result = await callTool(config, server, tool, args, { timeoutMs: parseTimeoutMs(options.timeoutMs) });
       printJson(result);
     });

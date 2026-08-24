@@ -60,6 +60,14 @@ function handleLine(line: string): void {
     return;
   }
 
+  if (
+    message.method === 'tools/list' &&
+    process.env.MMC_FAKE_SERVER_HANG_CURSOR !== undefined &&
+    process.env.MMC_FAKE_SERVER_HANG_CURSOR === getCursor(message.params)
+  ) {
+    return;
+  }
+
   switch (message.method) {
     case 'initialize':
       sendResult(message.id, {
@@ -71,9 +79,11 @@ function handleLine(line: string): void {
     case 'ping':
       sendResult(message.id, {});
       break;
-    case 'tools/list':
-      sendResult(message.id, { tools: getTools() });
+    case 'tools/list': {
+      const page = getToolsPage(message.params);
+      sendResult(message.id, page);
       break;
+    }
     case 'tools/call':
       handleToolCall(message.id, message.params);
       break;
@@ -121,6 +131,41 @@ function handleToolCall(id: string | number, params: unknown): void {
     default:
       sendError(id, -32602, `Unknown tool: ${name}`);
   }
+}
+
+function getToolsPage(params: unknown): { tools: unknown[]; nextCursor?: unknown } {
+  const tools = getTools();
+  const mode = process.env.MMC_FAKE_SERVER_TOOLS_PAGINATION;
+  const cursor = getCursor(params);
+
+  if (!mode) {
+    return { tools };
+  }
+
+  if (cursor === undefined) {
+    if (mode === 'invalid') {
+      return { tools: tools.slice(0, 2), nextCursor: '' };
+    }
+
+    return { tools: tools.slice(0, 2), nextCursor: 'page-2' };
+  }
+
+  if (cursor === 'page-2') {
+    return {
+      tools: tools.slice(2),
+      ...(mode === 'repeat' ? { nextCursor: 'page-2' } : {})
+    };
+  }
+
+  return { tools: [] };
+}
+
+function getCursor(params: unknown): string | undefined {
+  if (params && typeof params === 'object' && 'cursor' in params && typeof params.cursor === 'string') {
+    return params.cursor;
+  }
+
+  return undefined;
 }
 
 function getTools(): unknown[] {

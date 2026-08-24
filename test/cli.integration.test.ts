@@ -109,6 +109,30 @@ test('CLI call allows write-like tool names with allow-write', async () => {
   });
 });
 
+test('CLI call honors a server-scoped safety allowlist exception', async () => {
+  const configPath = await writeFakeConfig(undefined, { allow: ['fake:delete_issue'] });
+  const result = await runCliCaptured(['call', 'fake', 'delete_issue', '{}', '--config', configPath]);
+
+  assert.equal(result.exitCode, undefined);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    content: [{ type: 'text', text: 'deleted' }],
+    structuredContent: { deleted: true }
+  });
+});
+
+test('CLI call enforces strict server-scoped safety allowlists', async () => {
+  const configPath = await writeFakeConfig(undefined, {
+    mode: 'allowlist',
+    allow: ['fake:echo']
+  });
+  const allowed = await runCliCaptured(['call', 'fake', 'echo', '{}', '--config', configPath]);
+  const denied = await runCliCaptured(['call', 'fake', 'add', '{}', '--config', configPath]);
+
+  assert.equal(allowed.exitCode, undefined);
+  assert.equal(denied.exitCode, 1);
+  assert.match(denied.stderr, /not in the configured safety allowlist/);
+});
+
 test('CLI exits clearly when an MCP operation times out', async () => {
   const configPath = await writeFakeConfig({ MMC_FAKE_SERVER_HANG_METHOD: 'tools/list' });
   const result = await runCliCaptured(['--timeout-ms', '50', 'tools', 'fake', '--config', configPath]);
@@ -157,7 +181,10 @@ async function runCliCaptured(args: string[]): Promise<CliResult> {
   }
 }
 
-async function writeFakeConfig(env?: Record<string, string>): Promise<string> {
+async function writeFakeConfig(
+  env?: Record<string, string>,
+  safety?: { mode?: 'heuristic' | 'allowlist'; allow?: string[] }
+): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), 'mmc-cli-test-'));
   const path = join(directory, 'server_config.json');
 
@@ -174,7 +201,8 @@ async function writeFakeConfig(env?: Record<string, string>): Promise<string> {
           transport: 'http',
           url: 'https://example.com/mcp'
         }
-      }
+      },
+      ...(safety ? { safety } : {})
     }),
     'utf8'
   );

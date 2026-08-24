@@ -20,6 +20,43 @@ test('listTools returns tools from a stdio MCP server', async () => {
   );
 });
 
+test('listTools follows paginated tools/list responses in order', async () => {
+  const tools = await listTools(createFakeConfig({ MMC_FAKE_SERVER_TOOLS_PAGINATION: 'pages' }), 'fake');
+
+  assert.deepEqual(
+    tools.map((tool) => tool.name),
+    ['echo', 'add', 'fail_tool', 'delete_issue']
+  );
+});
+
+test('listTools rejects repeated pagination cursors', async () => {
+  await assert.rejects(
+    listTools(createFakeConfig({ MMC_FAKE_SERVER_TOOLS_PAGINATION: 'repeat' }), 'fake'),
+    /repeated pagination cursor: page-2/
+  );
+});
+
+test('listTools rejects invalid pagination cursors', async () => {
+  await assert.rejects(
+    listTools(createFakeConfig({ MMC_FAKE_SERVER_TOOLS_PAGINATION: 'invalid' }), 'fake'),
+    /invalid pagination cursor/
+  );
+});
+
+test('listTools applies the timeout across all paginated requests', async () => {
+  await assert.rejects(
+    listTools(
+      createFakeConfig({
+        MMC_FAKE_SERVER_TOOLS_PAGINATION: 'pages',
+        MMC_FAKE_SERVER_HANG_CURSOR: 'page-2'
+      }),
+      'fake',
+      { timeoutMs: 50 }
+    ),
+    /MCP operation timed out after 50ms for server "fake"\./
+  );
+});
+
 test('callTool returns a tool result from a stdio MCP server', async () => {
   const result = await callTool(createFakeConfig(), 'fake', 'echo', { message: 'hello' });
 
